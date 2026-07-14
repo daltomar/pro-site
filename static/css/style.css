@@ -198,6 +198,7 @@ p.error {
   cursor: pointer;
   margin-bottom: -1px;
   transition: color 0.1s, border-color 0.1s;
+  
 }
 
 .tab:hover {
@@ -215,6 +216,7 @@ p.error {
 
 .tab-panel {
   display: none;
+  text-align: justify;
 }
 
 .tab-panel.active {
