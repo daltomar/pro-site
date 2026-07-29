@@ -30,7 +30,22 @@
         <!-- TAB2_CONTENT -->
       </div>
       <div class="tab-panel" data-panel="3">
-        <!-- TAB3_CONTENT -->
+        <div class="expandable">
+          <button class="expandable-toggle" type="button" aria-expanded="false" aria-controls="expandable-infrastruktur">
+            <span class="expandable-icon" aria-hidden="true">+</span> Infrastruktur
+          </button>
+          <div class="expandable-content" id="expandable-infrastruktur" hidden>
+            <!-- TAB3_CONTENT -->
+          </div>
+        </div>
+        <div class="expandable">
+          <button class="expandable-toggle" type="button" aria-expanded="false" aria-controls="expandable-softwareentwicklung">
+            <span class="expandable-icon" aria-hidden="true">+</span> Softwareentwicklung
+          </button>
+          <div class="expandable-content" id="expandable-softwareentwicklung" hidden>
+            <!-- TAB4_CONTENT -->
+          </div>
+        </div>
       </div>
     </div>
 
@@ -46,6 +61,15 @@
         document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
         tab.classList.add('active');
         document.querySelector(`.tab-panel[data-panel="${tab.dataset.tab}"]`).classList.add('active');
+      });
+    });
+
+    document.querySelectorAll('.expandable-toggle').forEach(toggle => {
+      toggle.addEventListener('click', () => {
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', String(!expanded));
+        document.getElementById(toggle.getAttribute('aria-controls')).hidden = expanded;
+        toggle.querySelector('.expandable-icon').textContent = expanded ? '+' : '−';
       });
     });
 

@@ -228,6 +228,44 @@ p.error {
   margin-top: 3rem;
 }
 
+/* ── Expandable sections (tab 3) ─────────────────────────── */
+
+.expandable {
+  border: 1px solid var(--border-mid);
+  margin-bottom: 1rem;
+}
+
+.expandable-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--bg-card);
+  border: none;
+  color: var(--text-bright);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: bold;
+  text-align: left;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+}
+
+.expandable-toggle:hover {
+  color: var(--text);
+}
+
+.expandable-icon {
+  color: var(--text-dim);
+  width: 1em;
+}
+
+.expandable-content {
+  padding: 1rem;
+  border-top: 1px solid var(--border-mid);
+  text-align: justify;
+}
+
 /* ── Access banner ───────────────────────────────────────── */
 
 .access-banner {
