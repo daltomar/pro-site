@@ -187,6 +187,7 @@ p.error {
 }
 
 .tab {
+  flex: 1 1 0;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
@@ -197,8 +198,8 @@ p.error {
   padding: 0.5rem 1rem;
   cursor: pointer;
   margin-bottom: -1px;
+  text-align: center;
   transition: color 0.1s, border-color 0.1s;
-  
 }
 
 .tab:hover {
