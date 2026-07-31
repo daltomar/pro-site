@@ -218,6 +218,8 @@ p.error {
 .tab-panel {
   display: none;
   text-align: justify;
+  -webkit-hyphens: auto;
+  hyphens: auto;
 }
 
 .tab-panel.active {
@@ -265,6 +267,8 @@ p.error {
   padding: 1rem;
   border-top: 1px solid var(--border-mid);
   text-align: justify;
+  -webkit-hyphens: auto;
+  hyphens: auto;
 }
 
 /* ── Access banner ───────────────────────────────────────── */
