@@ -1,6 +1,7 @@
 use axum::{
     async_trait,
-    extract::{FromRequest, FromRequestParts, Request},
+    body::Bytes,
+    extract::{multipart::MultipartError, FromRequest, FromRequestParts, Multipart, Request},
     http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     Form,
@@ -8,7 +9,7 @@ use axum::{
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use std::{collections::HashMap, ops::Deref};
 
-use super::session::VanUser;
+use super::{server_error, session::VanUser};
 use crate::AppState;
 
 /// A logged-in administrator. Everyone else gets 403 (or the login page).
@@ -80,6 +81,86 @@ impl FromRequest<AppState> for AdminForm {
             return Err(forbidden());
         }
         Ok(AdminForm(form))
+    }
+}
+
+pub enum UploadError {
+    /// Shown to the user.
+    Invalid(String),
+    Forbidden,
+    Server(String),
+}
+
+impl From<String> for UploadError {
+    fn from(message: String) -> Self {
+        UploadError::Invalid(message)
+    }
+}
+
+impl From<sqlx::Error> for UploadError {
+    fn from(e: sqlx::Error) -> Self {
+        UploadError::Server(e.to_string())
+    }
+}
+
+impl From<MultipartError> for UploadError {
+    fn from(e: MultipartError) -> Self {
+        UploadError::Invalid(if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            "O arquivo é maior que 15 MB.".into()
+        } else {
+            "O envio foi interrompido. Tente de novo.".into()
+        })
+    }
+}
+
+impl IntoResponse for UploadError {
+    fn into_response(self) -> Response {
+        match self {
+            UploadError::Invalid(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+            UploadError::Forbidden => forbidden(),
+            UploadError::Server(e) => server_error("upload", e),
+        }
+    }
+}
+
+/// A form that may contain a file, with its form token already checked.
+#[derive(Default)]
+pub struct Upload {
+    fields: HashMap<String, String>,
+    file: Option<Bytes>,
+}
+
+impl Upload {
+    pub async fn read(user: &VanUser, mut multipart: Multipart) -> Result<Self, UploadError> {
+        // The form token comes first, so a forged request is refused before its
+        // file is read into memory.
+        match multipart.next_field().await? {
+            Some(field) if field.name() == Some("form_token") => {
+                if !user.accepts_form_token(&field.text().await?) {
+                    return Err(UploadError::Forbidden);
+                }
+            }
+            _ => return Err(UploadError::Forbidden),
+        }
+        let mut upload = Upload::default();
+        while let Some(field) = multipart.next_field().await? {
+            match field.name().map(str::to_string) {
+                Some(name) if name == "file" => upload.file = Some(field.bytes().await?),
+                Some(name) => drop(upload.fields.insert(name, field.text().await?)),
+                None => {}
+            }
+        }
+        Ok(upload)
+    }
+
+    /// The trimmed value of a field; empty if it was not sent.
+    pub fn get(&self, name: &str) -> &str {
+        self.fields.get(name).map(|v| v.trim()).unwrap_or_default()
+    }
+
+    /// Browsers send an empty file if none was chosen.
+    pub fn file(&self) -> Option<&[u8]> {
+        self.file.as_deref().filter(|bytes| !bytes.is_empty())
     }
 }
 

@@ -11,12 +11,6 @@ const MENU: [(&str, &str); 4] = [
     ("/van/financas", "Finanças"),
 ];
 
-pub async fn finances(user: VanUser) -> Html<String> {
-    page(&user, "/van/financas", "Finanças", EMPTY)
-}
-
-const EMPTY: &str = "<p>Esta página ainda está em construção.</p>";
-
 /// Escapes text for use in HTML, including attribute values.
 pub fn esc(text: &str) -> String {
     html_escape(text)

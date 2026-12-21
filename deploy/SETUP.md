@@ -235,7 +235,7 @@ sudo chown www-data:www-data /opt/van-files
 sudo chmod 700 /opt/van-files
 ```
 If the systemd unit uses `ProtectSystem=strict`, it also needs
-`ReadWritePaths=/opt/van-files`. NGINX needs the `/van/documentos` block from
+`ReadWritePaths=/opt/van-files`. NGINX needs the `/van/(documentos|financas)` block from
 `deploy/nginx.conf`. Include the directory in the backups, together with the database.
 
 Run the account commands from the directory that contains `.env`, as the service user:

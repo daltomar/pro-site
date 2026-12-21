@@ -1,5 +1,5 @@
 use axum::{
-    extract::{multipart::MultipartError, Multipart, Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
 };
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     accounts::log,
-    forms::{self, AdminForm, AdminUser},
+    forms::{self, AdminForm, AdminUser, Upload, UploadError},
     pages::{self, esc},
     server_error,
     session::VanUser,
@@ -20,6 +20,7 @@ use super::{
 use crate::AppState;
 
 const PATH: &str = "/van/documentos";
+pub const MAX_TITLE_CHARS: usize = 120;
 const MAX_FILE_BYTES: usize = 15 * 1024 * 1024;
 /// Room for the file plus the other form fields.
 pub const MAX_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
@@ -163,7 +164,7 @@ fn detail_fields(title: &str, category: &str, date: Option<NaiveDate>) -> String
     format!(
         r#"<div class="field">
       <label for="title">Título</label>
-      <input id="title" name="title" required maxlength="120" value="{title}">
+      <input id="title" name="title" required maxlength="{MAX_TITLE_CHARS}" value="{title}">
     </div>
     <div class="field">
       <label for="category">Categoria</label>
@@ -178,16 +179,20 @@ fn detail_fields(title: &str, category: &str, date: Option<NaiveDate>) -> String
     )
 }
 
-struct Details {
+pub struct Details {
     title: String,
     category: &'static str,
     date: Option<NaiveDate>,
 }
 
 impl Details {
+    pub fn receipt(title: String, date: NaiveDate) -> Self {
+        Details { title, category: "receipt", date: Some(date) }
+    }
+
     fn parse(title: &str, category: &str, date: &str) -> Result<Self, String> {
         Ok(Details {
-            title: forms::text(title, "Título", 120)?.to_string(),
+            title: forms::text(title, "Título", MAX_TITLE_CHARS)?.to_string(),
             category: CATEGORIES
                 .iter()
                 .find(|(key, _)| *key == category)
@@ -200,116 +205,96 @@ impl Details {
 
 // ── Upload ────────────────────────────────────────────────────────────────────
 
-enum UploadError {
-    /// Shown to the user.
-    Invalid(String),
-    Forbidden,
-    Server(String),
-}
-
-impl From<String> for UploadError {
-    fn from(message: String) -> Self {
-        UploadError::Invalid(message)
-    }
-}
-
-impl From<MultipartError> for UploadError {
-    fn from(e: MultipartError) -> Self {
-        UploadError::Invalid(if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            "O arquivo é maior que 15 MB.".into()
-        } else {
-            "O envio foi interrompido. Tente de novo.".into()
-        })
-    }
-}
-
 pub async fn upload(
     State(state): State<AppState>,
     AdminUser(user): AdminUser,
     multipart: Multipart,
 ) -> Response {
-    match store_upload(&state, &user, multipart).await {
+    let result = async {
+        let form = Upload::read(&user, multipart).await?;
+        let details = Details::parse(form.get("title"), form.get("category"), form.get("date"))?;
+        let bytes = form.file().ok_or("Escolha um arquivo.".to_string())?;
+        let mut tx = state.pool.begin().await?;
+        let file = store(&state, &mut tx, &user, &details, bytes).await?;
+        let id = file.keep();
+        tx.commit().await?;
+        log(&state.pool, Some(&user.username), None, &format!("document {id} added")).await;
+        Ok(())
+    }
+    .await;
+    match result {
         Ok(()) => Redirect::to(PATH).into_response(),
         Err(UploadError::Invalid(message)) => render_list(&state, &user, Some(&message)).await,
-        Err(UploadError::Forbidden) => forms::forbidden(),
-        Err(UploadError::Server(e)) => server_error("upload", e),
+        Err(e) => e.into_response(),
     }
 }
 
-async fn store_upload(
+/// A file just written to disk. It is removed again unless `keep` is called, so
+/// nothing is left behind if saving fails or the visitor disconnects.
+pub struct StoredFile {
+    pub id: Uuid,
+    path: Option<PathBuf>,
+}
+
+impl StoredFile {
+    pub fn keep(mut self) -> Uuid {
+        self.path = None;
+        self.id
+    }
+}
+
+impl Drop for StoredFile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Checks a file, writes it to disk and records it as a document. The caller
+/// calls `keep` on the result just before committing the transaction: if the
+/// connection drops during the commit, an unused file is better than a lost one.
+pub async fn store(
     state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: &VanUser,
-    mut multipart: Multipart,
-) -> Result<(), UploadError> {
-    let dir = state.config.van_files_dir.as_ref().ok_or(UploadError::Forbidden)?;
-
-    // The form token comes first, so a forged request is refused before its
-    // file is read into memory.
-    match multipart.next_field().await? {
-        Some(field) if field.name() == Some("form_token") => {
-            if !user.accepts_form_token(&field.text().await?) {
-                return Err(UploadError::Forbidden);
-            }
-        }
-        _ => return Err(UploadError::Forbidden),
-    }
-
-    let (mut title, mut category, mut date) = (String::new(), String::new(), String::new());
-    let mut file = None;
-    while let Some(field) = multipart.next_field().await? {
-        match field.name() {
-            Some("title") => title = field.text().await?,
-            Some("category") => category = field.text().await?,
-            Some("date") => date = field.text().await?,
-            Some("file") => file = Some(field.bytes().await?),
-            _ => {}
-        }
-    }
-
-    let details = Details::parse(title.trim(), category.trim(), date.trim())?;
-    let bytes = file.filter(|b| !b.is_empty()).ok_or("Escolha um arquivo.".to_string())?;
+    details: &Details,
+    bytes: &[u8],
+) -> Result<StoredFile, UploadError> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err("O arquivo é maior que 15 MB.".to_string().into());
     }
     let mime_type =
-        detect_type(&bytes).ok_or("Só são aceitos arquivos PDF, JPG ou PNG.".to_string())?;
+        detect_type(bytes).ok_or("Só são aceitos arquivos PDF, JPG ou PNG.".to_string())?;
 
     let id = Uuid::new_v4();
-    let path = dir.join(id.to_string());
-    let stored = async {
+    let path = file_path(state, id)
+        .ok_or("O envio está desligado: VAN_FILES_DIR não está configurado no servidor.".to_string())?;
+    let stored = StoredFile { id, path: Some(path.clone()) };
+    async {
         let mut file =
             fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).await?;
-        file.write_all(&bytes).await?;
+        file.write_all(bytes).await?;
         file.sync_all().await
     }
     .await
-    .map_err(|e| format!("cannot write to VAN_FILES_DIR: {e}"));
+    .map_err(|e: std::io::Error| UploadError::Server(format!("cannot write to VAN_FILES_DIR: {e}")))?;
 
-    let saved = match stored {
-        Ok(()) => sqlx::query(
-            "INSERT INTO van_documents
-                 (id, title, category, document_date, mime_type, size_bytes, uploaded_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(id)
-        .bind(&details.title)
-        .bind(details.category)
-        .bind(details.date)
-        .bind(mime_type)
-        .bind(bytes.len() as i64)
-        .bind(&user.username)
-        .execute(&state.pool)
-        .await
-        .map_err(|e| e.to_string()),
-        Err(e) => Err(e),
-    };
-    if let Err(e) = saved {
-        let _ = fs::remove_file(&path).await;
-        return Err(UploadError::Server(e));
-    }
-
-    log(&state.pool, Some(&user.username), None, &format!("document {id} added")).await;
-    Ok(())
+    sqlx::query(
+        "INSERT INTO van_documents
+             (id, title, category, document_date, mime_type, size_bytes, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(&details.title)
+    .bind(details.category)
+    .bind(details.date)
+    .bind(mime_type)
+    .bind(bytes.len() as i64)
+    .bind(&user.username)
+    .execute(&mut **tx)
+    .await?;
+    Ok(stored)
 }
 
 // ── Edit and delete ───────────────────────────────────────────────────────────
@@ -387,6 +372,11 @@ pub async fn delete(
     match sqlx::query("DELETE FROM van_documents WHERE id = $1").bind(id).execute(&state.pool).await {
         Ok(r) if r.rows_affected() == 0 => return not_found(&form.user),
         Ok(_) => {}
+        Err(e) if e.as_database_error().is_some_and(|e| e.is_foreign_key_violation()) => {
+            let message = "Este documento está vinculado a um lançamento em Finanças. \
+                           Remova o vínculo antes de excluir.";
+            return render_edit(&state, &form.user, id, Some(message)).await;
+        }
         Err(e) => return server_error("document delete", e),
     }
     if let Some(path) = file_path(&state, id) {
