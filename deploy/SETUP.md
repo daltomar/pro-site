@@ -227,6 +227,17 @@ openssl rand -hex 32
 The key protects the secrets behind the phone codes. Keep a copy somewhere safe and
 separate from the database backups. If it is lost, every account needs `reset-code`.
 
+Uploaded documents are stored in `VAN_FILES_DIR`. Create the directory outside the
+project and set it in `.env` (`VAN_FILES_DIR=/opt/van-files`):
+```bash
+sudo mkdir -p /opt/van-files
+sudo chown www-data:www-data /opt/van-files
+sudo chmod 700 /opt/van-files
+```
+If the systemd unit uses `ProtectSystem=strict`, it also needs
+`ReadWritePaths=/opt/van-files`. NGINX needs the `/van/documentos` block from
+`deploy/nginx.conf`. Include the directory in the backups, together with the database.
+
 Run the account commands from the directory that contains `.env`, as the service user:
 ```bash
 cd /opt/restricted-site

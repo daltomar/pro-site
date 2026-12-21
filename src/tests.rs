@@ -26,6 +26,7 @@ fn app(pool: &PgPool) -> Router {
         server_addr: String::new(),
         restricted_images_dir: String::new(),
         van_encryption_key: Some(VAN_KEY),
+        van_files_dir: Some(van::files_dir(pool)),
     };
     build_router(AppState::new(pool.clone(), config))
 }
