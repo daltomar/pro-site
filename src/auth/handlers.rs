@@ -41,7 +41,12 @@ pub async fn login(
 
     if state.login_limiter.check_key(&ip_key).is_err() {
         tracing::warn!("Rate limit hit for IP {:?}", ip_str);
-        return login_page_with_error("Too many attempts. Please wait a minute.").into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(axum::http::header::RETRY_AFTER, "60")],
+            login_page_with_error("Too many attempts. Please wait a minute."),
+        )
+            .into_response();
     }
 
     // Look up user
@@ -79,7 +84,6 @@ pub async fn login(
         return login_page_with_error("Invalid username or password.").into_response();
     }
 
-    // Atomic increment and optional deactivation in a transaction
     let mut tx = match state.pool.begin().await {
         Ok(tx) => tx,
         Err(e) => {
@@ -88,28 +92,25 @@ pub async fn login(
         }
     };
 
-    let updated = sqlx::query(
-        "UPDATE users SET use_count = use_count + 1 WHERE id = $1 RETURNING use_count",
+    // Claim one use. The limit is re-checked here, in the same statement that
+    // increments the counter: the check above ran before the (slow) password
+    // verification, so concurrent logins may all have passed it.
+    let claimed = sqlx::query(
+        "UPDATE users
+         SET use_count = use_count + 1, active = (use_count + 1 < max_uses)
+         WHERE id = $1 AND active AND use_count < max_uses",
     )
     .bind(user_id)
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await;
 
-    let new_use_count: i32 = match updated {
-        Ok(row) => row.get("use_count"),
+    match claimed {
+        Ok(result) if result.rows_affected() == 0 => {
+            return login_page_with_error("Invalid username or password.").into_response();
+        }
+        Ok(_) => {}
         Err(e) => {
             tracing::error!("Failed to increment use_count: {}", e);
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response();
-        }
-    };
-
-    if new_use_count >= max_uses {
-        if let Err(e) = sqlx::query("UPDATE users SET active = FALSE WHERE id = $1")
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await
-        {
-            tracing::error!("Failed to deactivate user: {}", e);
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response();
         }
     }

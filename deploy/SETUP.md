@@ -77,14 +77,28 @@ Fill in all values:
 ```
 DATABASE_URL=postgres://restricted_site:your-password@localhost:5432/restricted_site
 ADMIN_SECRET=generate-with: openssl rand -hex 32
+ADMIN_USERNAME=choose-an-admin-username
+ADMIN_PASSWORD=choose-a-strong-admin-password
+ADMIN_SESSION_DURATION_SECS=3600
 SESSION_DURATION_SECS=3600
 SERVER_ADDR=127.0.0.1:3000
+RESTRICTED_IMAGES_DIR=/opt/restricted-site-images
 RUST_LOG=info
 ```
+
+`ADMIN_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` and `RESTRICTED_IMAGES_DIR` have
+no defaults: the service will not start without them.
 
 Generate a strong admin secret:
 ```bash
 openssl rand -hex 32
+```
+
+Create the images directory. Keep it outside the project directory so that private
+images never end up in git:
+```bash
+sudo mkdir -p /opt/restricted-site-images
+sudo chown www-data:www-data /opt/restricted-site-images
 ```
 
 ---
@@ -181,6 +195,9 @@ curl https://yourdomain.com/admin/users \
 ```
 
 ### Revoke a user
+
+This also ends any session the user has open.
+
 ```bash
 curl -X POST https://yourdomain.com/admin/revoke \
   -H "Authorization: Bearer YOUR_ADMIN_SECRET" \
