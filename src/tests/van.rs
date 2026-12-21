@@ -724,7 +724,11 @@ const FINANCES: &str = "/van/financas";
 
 /// The table rows as (date, description, amount, balance), without markup.
 async fn entry_rows(session: &Session) -> Vec<Vec<String>> {
-    let page = text(session.get(FINANCES).await).await;
+    entry_rows_at(session, FINANCES).await
+}
+
+async fn entry_rows_at(session: &Session, path: &str) -> Vec<Vec<String>> {
+    let page = text(session.get(path).await).await;
     let Some(body) = page.split("<tbody>").nth(1) else { return Vec::new() };
     let strip = |cell: &str| {
         let (mut out, mut in_tag) = (String::new(), false);
@@ -762,10 +766,10 @@ async fn the_balance_starts_at_zero_and_follows_the_dates(pool: PgPool) {
     assert_eq!(
         entry_rows(&admin).await,
         [
-            ["10/03/2026", "Lavagem", "-20,00", "899,50"],
-            ["10/03/2026", "Diesel", "-80,50", "919,50"],
-            ["05/03/2026", "Aluguel", "+1.000,00", "1.000,00"],
             ["05/03/2026", "Saldo inicial", "", "0,00"],
+            ["05/03/2026", "Aluguel", "+1.000,00", "1.000,00"],
+            ["10/03/2026", "Diesel", "-80,50", "919,50"],
+            ["10/03/2026", "Lavagem", "-20,00", "899,50"],
         ]
     );
 
@@ -774,14 +778,39 @@ async fn the_balance_starts_at_zero_and_follows_the_dates(pool: PgPool) {
     assert!(form.contains(r#"value="20,00""#) && form.contains(r#"value="expense" selected"#));
     assert_eq!(admin.entry(&path, last, ("revenue", "20", "2026-03-01", "Troco"), "", b"").await, ok);
     let rows = entry_rows(&admin).await;
-    assert_eq!(rows[0][3], "939,50");
-    assert_eq!(rows[2], ["01/03/2026", "Troco", "+20,00", "20,00"]);
-    assert_eq!(rows[3], ["01/03/2026", "Saldo inicial", "", "0,00"]);
+    assert_eq!(rows[0], ["01/03/2026", "Saldo inicial", "", "0,00"]);
+    assert_eq!(rows[1], ["01/03/2026", "Troco", "+20,00", "20,00"]);
+    assert_eq!(rows[3][3], "939,50");
 
     assert_eq!(admin.post(&format!("{path}/excluir"), "").await, ok);
     assert_eq!(entry_rows(&admin).await.len(), 3);
     assert_eq!(admin.entry(&path, last, ("revenue", "20", "2026-03-01", "x"), "", PDF).await, StatusCode::NOT_FOUND);
     assert_eq!(stored_files(&pool), 0);
+}
+
+#[sqlx::test]
+async fn long_lists_open_at_the_newest_entries_and_carry_the_balance_over(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    sqlx::query(
+        "INSERT INTO van_entries (id, entry_date, description, amount_cents, created_by)
+         SELECT gen_random_uuid(), DATE '2026-01-01' + n, 'n' || n, 100, 'owner'
+         FROM generate_series(1, 101) n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let newest = entry_rows(&admin).await;
+    assert_eq!(newest.len(), 2);
+    assert_eq!(newest[0][1..], ["Saldo anterior", "", "100,00"]);
+    assert_eq!(newest[1][1..], ["n101", "+1,00", "101,00"]);
+
+    let oldest = entry_rows_at(&admin, "/van/financas?pagina=1").await;
+    assert_eq!(oldest.len(), 101);
+    assert_eq!(oldest[0][1..], ["Saldo inicial", "", "0,00"]);
+    assert_eq!(oldest[100][1..], ["n100", "+1,00", "100,00"]);
+    assert_eq!(entry_rows_at(&admin, "/van/financas?pagina=99").await, newest);
 }
 
 #[sqlx::test]

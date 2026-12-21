@@ -133,23 +133,26 @@ async fn render_list(
     query: &ListQuery,
     rejected: Option<(&Upload, &str)>,
 ) -> Result<Response, sqlx::Error> {
-    let page = query.pagina.unwrap_or(1).clamp(1, 1_000_000);
     let summary = sqlx::query(
-        "SELECT COALESCE(sum(amount_cents), 0)::bigint AS balance, min(entry_date) AS first_date,
+        "SELECT COALESCE(sum(amount_cents), 0)::bigint AS balance, count(*) AS entries,
                 (now() AT TIME ZONE 'Europe/Berlin')::date AS today
          FROM van_entries",
     )
     .fetch_one(pool)
     .await?;
+    // Oldest first, like a bank statement. Without a page number the last page
+    // is shown, so the newest entries are always visible.
+    let last_page = (summary.get::<i64, _>("entries").max(1) + PAGE_SIZE - 1) / PAGE_SIZE;
+    let page = query.pagina.unwrap_or(last_page).clamp(1, last_page);
     let rows = sqlx::query(
         "SELECT * FROM (
              SELECT id, entry_date, description, amount_cents, document_id, created_at,
                     (sum(amount_cents) OVER (ORDER BY entry_date, created_at, id))::bigint AS balance
              FROM van_entries
          ) entries
-         ORDER BY entry_date DESC, created_at DESC, id DESC LIMIT $1 OFFSET $2",
+         ORDER BY entry_date, created_at, id LIMIT $1 OFFSET $2",
     )
-    .bind(PAGE_SIZE + 1)
+    .bind(PAGE_SIZE)
     .bind((page - 1) * PAGE_SIZE)
     .fetch_all(pool)
     .await?;
@@ -193,7 +196,14 @@ async fn render_list(
 <thead><tr><th>Data</th><th>Descrição</th><th>Valor (€)</th><th>Saldo (€)</th></tr></thead>
 <tbody>"#,
         );
-        for row in rows.iter().take(PAGE_SIZE as usize) {
+        let first = &rows[0];
+        content.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td></td><td>{}</td></tr>",
+            pages::format_date(first.get("entry_date")),
+            if page == 1 { "Saldo inicial" } else { "Saldo anterior" },
+            format_cents(first.get::<i64, _>("balance") - first.get::<i64, _>("amount_cents")),
+        ));
+        for row in &rows {
             let id: Uuid = row.get("id");
             let amount: i64 = row.get("amount_cents");
             let mut description = esc(row.get("description"));
@@ -219,21 +229,15 @@ async fn render_list(
                 balance = format_cents(row.get("balance")),
             ));
         }
-        if rows.len() as i64 <= PAGE_SIZE {
-            content.push_str(&format!(
-                "<tr><td>{}</td><td>Saldo inicial</td><td></td><td>0,00</td></tr>",
-                pages::format_date(summary.get("first_date"))
-            ));
-        }
         content.push_str("</tbody></table><p><small>Linhas sublinhadas abrem o documento.</small></p>");
     }
 
     let mut links = Vec::new();
     if page > 1 {
-        links.push(format!(r#"<a href="{PATH}?pagina={}">Mais recentes</a>"#, page - 1));
+        links.push(format!(r#"<a href="{PATH}?pagina={}">Mais antigos</a>"#, page - 1));
     }
-    if rows.len() as i64 > PAGE_SIZE {
-        links.push(format!(r#"<a href="{PATH}?pagina={}">Mais antigos</a>"#, page + 1));
+    if page < last_page {
+        links.push(format!(r#"<a href="{PATH}?pagina={}">Mais recentes</a>"#, page + 1));
     }
     if !links.is_empty() {
         content.push_str(&format!(r#"<p class="links">{}</p>"#, links.join(" ")));
