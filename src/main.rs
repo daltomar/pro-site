@@ -15,6 +15,8 @@ mod config;
 mod db;
 mod error;
 mod restricted;
+#[cfg(test)]
+mod tests;
 
 use config::Config;
 
@@ -32,6 +34,18 @@ pub struct AppState {
     pub admin_login_limiter: Arc<LoginLimiter>,
 }
 
+impl AppState {
+    fn new(pool: sqlx::PgPool, config: Config) -> Self {
+        let quota = Quota::per_minute(NonZeroU32::new(5).unwrap());
+        Self {
+            pool,
+            config: Arc::new(config),
+            login_limiter: Arc::new(RateLimiter::keyed(quota)),
+            admin_login_limiter: Arc::new(RateLimiter::keyed(quota)),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
@@ -46,20 +60,15 @@ async fn main() {
 
     auth::credentials::init_dummy_hash();
 
-    let quota = Quota::per_minute(NonZeroU32::new(5).unwrap());
-    let login_limiter = Arc::new(RateLimiter::keyed(quota));
+    let app = build_router(AppState::new(pool, config));
 
-    let admin_quota = Quota::per_minute(NonZeroU32::new(5).unwrap());
-    let admin_login_limiter = Arc::new(RateLimiter::keyed(admin_quota));
+    let listener = tokio::net::TcpListener::bind(&server_addr).await.unwrap();
+    tracing::info!("Listening on {}", server_addr);
+    axum::serve(listener, app).await.unwrap();
+}
 
-    let state = AppState {
-        pool,
-        config: Arc::new(config),
-        login_limiter,
-        admin_login_limiter,
-    };
-
-    let app = Router::new()
+fn build_router(state: AppState) -> Router {
+    Router::new()
         .nest_service("/css", ServeDir::new("static/css"))
         .route("/", get(serve_index))
         .route("/login", get(serve_login).post(auth::handlers::login))
@@ -81,11 +90,7 @@ async fn main() {
         .route("/admin/revoke", post(admin::handlers::revoke))
         .route("/admin/reset", post(admin::handlers::reset))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(&server_addr).await.unwrap();
-    tracing::info!("Listening on {}", server_addr);
-    axum::serve(listener, app).await.unwrap();
+        .with_state(state)
 }
 
 async fn serve_index() -> impl IntoResponse {

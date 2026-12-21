@@ -223,20 +223,41 @@ pub async fn revoke(
         return forbidden();
     }
 
-    match sqlx::query("UPDATE users SET active = FALSE WHERE username = $1")
-        .bind(&body.username)
-        .execute(&state.pool)
-        .await
-    {
-        Ok(result) if result.rows_affected() == 0 => {
-            (StatusCode::NOT_FOUND, "User not found").into_response()
-        }
-        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+    match revoke_user(&state.pool, &body.username).await {
+        Ok(false) => (StatusCode::NOT_FOUND, "User not found").into_response(),
+        Ok(true) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => {
             tracing::error!("Failed to revoke user {}: {}", body.username, e);
             (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response()
         }
     }
+}
+
+/// Deactivates a user and ends their open sessions. Returns false if the user
+/// does not exist.
+///
+/// Sessions are deleted rather than checking `active` on each request, because
+/// `active` is also false during a user's legitimate final session. The user row
+/// is updated first: its lock makes a concurrent login either finish before the
+/// sessions are deleted or be refused.
+async fn revoke_user(pool: &sqlx::PgPool, username: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+
+    let updated = sqlx::query("UPDATE users SET active = FALSE WHERE username = $1")
+        .bind(username)
+        .execute(&mut *tx)
+        .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(false);
+    }
+
+    sqlx::query("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = $1)")
+        .bind(username)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn reset(
@@ -625,10 +646,14 @@ pub async fn admin_login_post(
 
     if state.admin_login_limiter.check_key(&ip_key).is_err() {
         tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-        return Html(admin_login_page_html(
-            r#"<p class="banner err">Too many attempts. Please wait a minute.</p>"#,
-        ))
-        .into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(axum::http::header::RETRY_AFTER, "60")],
+            Html(admin_login_page_html(
+                r#"<p class="banner err">Too many attempts. Please wait a minute.</p>"#,
+            )),
+        )
+            .into_response();
     }
 
     let username_ok = constant_time_eq(
