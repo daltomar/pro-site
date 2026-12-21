@@ -34,6 +34,7 @@ pub async fn create(
     let id = Uuid::new_v4();
     let password = crypto::generate_password();
     let secret = crypto::generate_secret();
+    let mut tx = pool.begin().await?;
     let created = sqlx::query(
         "INSERT INTO van_users (id, username, role, password_hash, totp_secret)
          VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
@@ -43,11 +44,18 @@ pub async fn create(
     .bind(role)
     .bind(hash_password(&password).map_err(|e| e.to_string())?)
     .bind(crypto::encrypt(key, id, &secret))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     if created.rows_affected() == 0 {
         return Err(format!("'{username}' already exists").into());
     }
+    sqlx::query("INSERT INTO van_drivers (id, name, user_id) VALUES ($1, $2, $3)")
+        .bind(Uuid::new_v4())
+        .bind(username)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     log(pool, Some(username), None, "account created").await;
     Ok(NewAccount { password, secret })
 }

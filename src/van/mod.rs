@@ -16,7 +16,9 @@ pub mod accounts;
 pub mod cli;
 pub mod crypto;
 mod documents;
+mod drivers;
 mod forms;
+mod logbook;
 mod login;
 mod pages;
 mod session;
@@ -39,7 +41,12 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/van/documentos/:id", get(documents::edit_form).post(documents::edit))
         .route("/van/documentos/:id/excluir", post(documents::delete))
         .route("/van/arquivos/:id", get(documents::file))
-        .route("/van/fahrtenbuch", get(pages::logbook))
+        .route("/van/fahrtenbuch", get(logbook::list).post(logbook::add))
+        .route("/van/fahrtenbuch/:id", get(logbook::show))
+        .route("/van/fahrtenbuch/:id/editar", get(logbook::edit_form).post(logbook::edit))
+        .route("/van/fahrtenbuch/:id/excluir", post(logbook::delete))
+        .route("/van/motoristas", get(drivers::list).post(drivers::add))
+        .route("/van/motoristas/:id", post(drivers::edit))
         .route("/van/financas", get(pages::finances))
         .route("/van/login", get(login::form).post(login::submit))
         .route("/van/logout", post(login::logout))

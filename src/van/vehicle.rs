@@ -310,7 +310,7 @@ async fn render_due_date(
         error = pages::error(error),
         token = pages::token_field(user),
         fields = due_fields(row.get("label"), Some(row.get("due_on"))),
-        delete = pages::delete_form(user, &format!("/van/vencimentos/{id}/excluir"), "Excluir vencimento"),
+        delete = pages::delete_form(user, &format!("/van/vencimentos/{id}/excluir"), "Excluir vencimento", pages::FOREVER),
     );
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     (status, pages::page(user, PATH, "Editar vencimento", &content)).into_response()

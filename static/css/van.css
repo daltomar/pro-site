@@ -173,3 +173,40 @@
   color: var(--text-bright);
   overflow-wrap: anywhere;
 }
+
+/* ── Fahrtenbuch ─────────────────────────────────────────── */
+
+.van input[type="datetime-local"] {
+  color-scheme: dark;
+}
+
+.van input[type="checkbox"] {
+  accent-color: var(--text);
+}
+
+.van .warning {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  color: #ffcc44;
+  background: #1a1400;
+  border-left: 3px solid #cc9900;
+}
+
+.van .warning p,
+.van .warning ul {
+  margin: 0;
+}
+
+.van .search {
+  margin-bottom: 1.5rem;
+}
+
+.van .driver {
+  padding-bottom: 1rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-mid);
+}
+
+.van .links a {
+  margin-right: 1rem;
+}

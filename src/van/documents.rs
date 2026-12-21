@@ -345,7 +345,7 @@ async fn render_edit(state: &AppState, user: &VanUser, id: Uuid, error: Option<&
         error = pages::error(error),
         token = pages::token_field(user),
         fields = detail_fields(row.get("title"), row.get("category"), row.get("document_date")),
-        delete = pages::delete_form(user, &format!("{PATH}/{id}/excluir"), "Excluir documento"),
+        delete = pages::delete_form(user, &format!("{PATH}/{id}/excluir"), "Excluir documento", pages::FOREVER),
     );
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     (status, pages::page(user, PATH, "Editar documento", &content)).into_response()
