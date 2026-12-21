@@ -11,10 +11,6 @@ const MENU: [(&str, &str); 4] = [
     ("/van/financas", "Finanças"),
 ];
 
-pub async fn logbook(user: VanUser) -> Html<String> {
-    page(&user, "/van/fahrtenbuch", "Fahrtenbuch", EMPTY)
-}
-
 pub async fn finances(user: VanUser) -> Html<String> {
     page(&user, "/van/financas", "Finanças", EMPTY)
 }
@@ -40,14 +36,16 @@ pub fn error(message: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+pub const FOREVER: &str = "Isto não pode ser desfeito.";
+
 /// A delete button that has to be unfolded first, so one stray tap deletes nothing.
-pub fn delete_form(user: &VanUser, action: &str, label: &str) -> String {
+pub fn delete_form(user: &VanUser, action: &str, label: &str, consequence: &str) -> String {
     format!(
         r#"<details class="delete">
   <summary>{label}</summary>
   <form method="post" action="{action}">
     {token}
-    <p>Isto não pode ser desfeito.</p>
+    <p>{consequence}</p>
     <button type="submit">Confirmar exclusão</button>
   </form>
 </details>"#,

@@ -486,3 +486,205 @@ async fn drivers_can_look_but_not_change_anything(pool: PgPool) {
     assert_eq!(stored_files(&pool), 1);
     assert_eq!(document_id(&pool).await, document);
 }
+
+async fn driver_id(pool: &PgPool, name: &str) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM van_drivers WHERE name = $1").bind(name).fetch_one(pool).await.unwrap()
+}
+
+async fn trip_ids(pool: &PgPool) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT id FROM van_trips ORDER BY started_at").fetch_all(pool).await.unwrap()
+}
+
+fn trip(driver: Uuid, started: &str, ended: &str, more: &str) -> String {
+    format!("trip_id={}&driver_id={driver}&started={started}&ended={ended}&route=Berlin&{more}", Uuid::new_v4())
+}
+
+const LOGBOOK: &str = "/van/fahrtenbuch";
+
+#[sqlx::test]
+async fn drivers_add_trips_only_as_themselves_and_cannot_change_them(pool: PgPool) {
+    let app = app(&pool);
+    let _admin = Session::start(&pool, &app, "owner", "admin").await;
+    let driver = Session::start(&pool, &app, "friend", "driver").await;
+    let (owner_id, friend_id) = (driver_id(&pool, "owner").await, driver_id(&pool, "friend").await);
+
+    let form = trip(owner_id, "2026-05-01T08:00", "2026-05-01T09:00", "");
+    assert_eq!(driver.post(LOGBOOK, &form).await, StatusCode::SEE_OTHER);
+    let recorded: Uuid = sqlx::query_scalar("SELECT driver_id FROM van_trips").fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded, friend_id);
+
+    // Sending the same form again (a double tap) does not add a second trip.
+    assert_eq!(driver.post(LOGBOOK, &format!("{form}&confirm=1")).await, StatusCode::SEE_OTHER);
+    let ids = trip_ids(&pool).await;
+    assert_eq!(ids.len(), 1);
+
+    let path = format!("{LOGBOOK}/{}", ids[0]);
+    let page = text(driver.get(&path).await).await;
+    assert!(page.contains("Registrada por friend") && !page.contains("Corrigir") && !page.contains("Excluir"));
+    assert!(!text(driver.get(LOGBOOK).await).await.contains("/van/motoristas"));
+
+    for page in [format!("{path}/editar"), "/van/motoristas".into()] {
+        assert_eq!(driver.get(&page).await.status(), StatusCode::FORBIDDEN);
+    }
+    let edit = trip(friend_id, "2026-05-01T08:30", "", "confirm=1&name=x");
+    for page in [
+        format!("{path}/editar"),
+        format!("{path}/excluir"),
+        "/van/motoristas".into(),
+        format!("/van/motoristas/{friend_id}"),
+    ] {
+        assert_eq!(driver.post(&page, &edit).await, StatusCode::FORBIDDEN, "{page}");
+    }
+    let forged = send(&app, "POST", LOGBOOK, &[("cookie", &driver.cookie)], &edit).await;
+    assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, "POST", LOGBOOK, &[], &edit).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(trip_ids(&pool).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn corrections_and_deletions_keep_the_original(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let driver = Session::start(&pool, &app, "friend", "driver").await;
+    let owner = driver_id(&pool, "owner").await;
+    admin.post(LOGBOOK, &trip(owner, "2026-05-01T08:00", "2026-05-01T09:00", "note=antes")).await;
+    let path = format!("{LOGBOOK}/{}", trip_ids(&pool).await[0]);
+    let edit = format!("{path}/editar");
+
+    // Saving without a change adds no version.
+    admin.post(&edit, &trip(owner, "2026-05-01T08:00", "2026-05-01T09:00", "note=antes")).await;
+    let versions = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM van_trip_versions").fetch_one(&pool).await.unwrap()
+    };
+    assert_eq!(versions().await, 0);
+
+    let status = admin.post(&edit, &trip(owner, "2026-05-01T08:15", "2026-05-01T09:00", "note=depois")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(versions().await, 1);
+    let page = text(driver.get(&path).await).await;
+    for part in ["01/05/2026 08:15 – 09:00", "01/05/2026 08:00 – 09:00", "depois", "antes", "Versões anteriores"] {
+        assert!(page.contains(part), "{part}");
+    }
+    assert!(text(driver.get(LOGBOOK).await).await.contains("corrigida"));
+
+    assert_eq!(admin.post(&format!("{path}/excluir"), "").await, StatusCode::SEE_OTHER);
+    assert!(!text(driver.get(LOGBOOK).await).await.contains("08:15"));
+    assert_eq!(driver.get(&path).await.status(), StatusCode::NOT_FOUND);
+    assert!(!text(driver.get(&format!("{LOGBOOK}?excluidas=1")).await).await.contains("08:15"));
+    assert!(text(admin.get(&format!("{LOGBOOK}?excluidas=1")).await).await.contains("08:15"));
+    assert!(text(admin.get(&path).await).await.contains("Excluída por owner"));
+    assert_eq!(admin.post(&edit, &trip(owner, "2026-05-01T08:00", "", "")).await, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn implausible_trips_are_refused_or_need_confirmation(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let owner = driver_id(&pool, "owner").await;
+    let ok = trip(owner, "2026-05-01T08:00", "2026-05-01T10:00", "km_start=1.000&km_end=1100");
+    assert_eq!(admin.post(LOGBOOK, &ok).await, StatusCode::SEE_OTHER);
+
+    for bad in [
+        trip(owner, "", "", ""),
+        trip(owner, "2026-05-02T08:00", "2026-05-02T07:00", ""),
+        trip(owner, "2199-01-01T08:00", "", ""),
+        trip(owner, "2026-05-02T08:00", "2199-01-01T08:00", ""),
+        trip(owner, "2026-05-02T08:00", "", "km_start=1200&km_end=1150"),
+        trip(owner, "2026-05-02T08:00", "", "km_start=abc"),
+        trip(Uuid::new_v4(), "2026-05-02T08:00", "", ""),
+        trip(owner, "2026-05-02T08:00", "", "").replace("route=Berlin", "route="),
+    ] {
+        assert_eq!(admin.post(LOGBOOK, &format!("{bad}&confirm=1")).await, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    for (doubtful, message) in [
+        (trip(owner, "2026-05-01T09:00", "2026-05-01T11:00", ""), "coincide com outra viagem"),
+        (trip(owner, "2026-05-01T07:00", "2026-05-01T12:00", ""), "coincide com outra viagem"),
+        (trip(owner, "2026-05-01T09:00", "", ""), "coincide com outra viagem"),
+        (trip(owner, "2026-05-01T08:00", "", ""), "coincide com outra viagem"),
+        (trip(owner, "2026-05-02T08:00", "", "km_start=1050"), "já registrou 1100 km"),
+        (trip(owner, "2026-04-30T08:00", "", "km_end=1050"), "registrou só 1000 km"),
+    ] {
+        let body = format!("form_token={}&{doubtful}", admin.token);
+        let response = send(&app, "POST", LOGBOOK, &[("cookie", &admin.cookie)], &body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let page = text(response).await;
+        assert!(page.contains(message) && page.contains(r#"name="confirm""#), "{message}");
+    }
+    assert_eq!(trip_ids(&pool).await.len(), 1);
+
+    // Directly after the first trip is fine; an overlap is saved once confirmed.
+    let next = trip(owner, "2026-05-01T10:00", "2026-05-01T11:00", "km_start=1100");
+    assert_eq!(admin.post(LOGBOOK, &next).await, StatusCode::SEE_OTHER);
+    let confirmed = trip(owner, "2026-05-01T09:00", "", "confirm=1");
+    assert_eq!(admin.post(LOGBOOK, &confirmed).await, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test]
+async fn the_search_tells_who_was_driving(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let driver = Session::start(&pool, &app, "friend", "driver").await;
+    let (owner, friend) = (driver_id(&pool, "owner").await, driver_id(&pool, "friend").await);
+    admin.post("/van/motoristas", "name=Maria+Exemplo").await;
+    let maria = driver_id(&pool, "Maria Exemplo").await;
+    for (who, from, to) in [
+        (owner, "2026-07-01T08:00", "2026-07-01T09:00"),
+        (friend, "2026-07-02T08:00", "2026-07-02T09:00"),
+        (maria, "2026-07-03T08:00", ""),
+    ] {
+        assert_eq!(admin.post(LOGBOOK, &trip(who, from, to, "")).await, StatusCode::SEE_OTHER);
+    }
+
+    // Only the part between the search heading and the list of all trips.
+    let ask = |when: &'static str| {
+        let driver = &driver;
+        async move {
+            let page = text(driver.get(&format!("{LOGBOOK}?quando={when}")).await).await;
+            page.split("Quem dirigia?").nth(1).unwrap().split("<details").next().unwrap().to_string()
+        }
+    };
+    for when in ["2026-07-01T08:00", "2026-07-01T08:30", "2026-07-01T09:00"] {
+        let answer = ask(when).await;
+        assert!(answer.contains(">owner<") && !answer.contains(">friend<"), "{when}");
+    }
+    let between = ask("2026-07-01T12:00").await;
+    assert!(between.contains("Nenhuma viagem registrada"));
+    assert!(between.contains(">owner<") && between.contains(">friend<"));
+    let open = ask("2026-07-03T18:00").await;
+    assert!(open.contains("Provável") && open.contains(">Maria Exemplo<"));
+    assert!(ask("x").await.contains("inválida"));
+
+    // Stored as German local time: 08:00 in summer is 06:00 UTC.
+    let hour: f64 = sqlx::query_scalar(
+        "SELECT extract(hour FROM min(started_at) AT TIME ZONE 'UTC')::float8 FROM van_trips",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(hour, 6.0);
+}
+
+#[sqlx::test]
+async fn the_driver_list_can_be_managed(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let owner = driver_id(&pool, "owner").await;
+    admin.post(LOGBOOK, &trip(owner, "2026-05-01T08:00", "", "")).await;
+
+    let path = format!("/van/motoristas/{owner}");
+    assert_eq!(admin.post(&path, "name=Dono+Completo").await, StatusCode::SEE_OTHER); // not active
+    assert_eq!(admin.post("/van/motoristas", "name=dono+completo").await, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.post("/van/motoristas", "name=").await, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.post(&format!("/van/motoristas/{}", Uuid::new_v4()), "name=x").await, StatusCode::NOT_FOUND);
+
+    let page = text(admin.get(LOGBOOK).await).await;
+    assert!(page.contains(">Dono Completo</a>") && !page.contains(">Dono Completo</option>"));
+    let status = admin.post(LOGBOOK, &trip(owner, "2026-05-02T08:00", "", "")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // An existing trip of an inactive driver can still be corrected.
+    let edit = format!("{LOGBOOK}/{}/editar", trip_ids(&pool).await[0]);
+    assert!(text(admin.get(&edit).await).await.contains(">Dono Completo</option>"));
+    assert_eq!(admin.post(&edit, &trip(owner, "2026-05-01T08:05", "", "")).await, StatusCode::SEE_OTHER);
+}

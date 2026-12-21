@@ -8,6 +8,7 @@ use axum_extra::extract::CookieJar;
 use constant_time_eq::constant_time_eq;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use uuid::Uuid;
 
 use super::server_error;
 use crate::AppState;
@@ -18,6 +19,7 @@ pub const MAX_SECS: i64 = 12 * 60 * 60;
 
 /// A logged-in /van user. Extracting it also counts as activity.
 pub struct VanUser {
+    pub id: Uuid,
     pub username: String,
     pub is_admin: bool,
     pub token_hash: String,
@@ -51,7 +53,7 @@ impl FromRequestParts<AppState> for VanUser {
              WHERE s.token_hash = $1 AND u.id = s.user_id AND u.active
                AND s.last_seen_at > now() - make_interval(secs => $2)
                AND s.created_at > now() - make_interval(secs => $3)
-             RETURNING u.username, u.role",
+             RETURNING u.id, u.username, u.role",
         )
         .bind(&token_hash)
         .bind(IDLE_SECS as f64)
@@ -62,6 +64,7 @@ impl FromRequestParts<AppState> for VanUser {
         .ok_or_else(to_login)?;
 
         Ok(VanUser {
+            id: row.get("id"),
             username: row.get("username"),
             is_admin: row.get::<String, _>("role") == "admin",
             token_hash,
