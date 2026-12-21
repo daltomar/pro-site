@@ -1,5 +1,7 @@
 use std::env;
 
+use crate::van::crypto::{parse_key, EncryptionKey};
+
 pub struct Config {
     pub database_url: String,
     pub admin_secret: String,
@@ -9,6 +11,8 @@ pub struct Config {
     pub session_duration_secs: i64,
     pub server_addr: String,
     pub restricted_images_dir: String,
+    /// Without this key the /van area is switched off.
+    pub van_encryption_key: Option<EncryptionKey>,
 }
 
 impl Config {
@@ -30,6 +34,9 @@ impl Config {
                 .unwrap_or_else(|_| "127.0.0.1:3000".to_string()),
             restricted_images_dir: env::var("RESTRICTED_IMAGES_DIR")
                 .expect("RESTRICTED_IMAGES_DIR must be set"),
+            van_encryption_key: env::var("VAN_ENCRYPTION_KEY").ok().filter(|k| !k.is_empty()).map(
+                |k| parse_key(&k).expect("VAN_ENCRYPTION_KEY must be 64 hexadecimal characters"),
+            ),
         }
     }
 }

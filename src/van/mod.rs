@@ -1,0 +1,72 @@
+//! The /van area: a separate section with its own accounts, sessions and tables.
+//! It shares nothing with the restricted area or /admin except the database.
+
+use axum::{
+    extract::{Request, State},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::{from_fn_with_state, Next},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Router,
+};
+
+use crate::AppState;
+
+pub mod accounts;
+pub mod cli;
+pub mod crypto;
+mod login;
+mod pages;
+mod session;
+
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/van", get(pages::overview))
+        .route("/van/", get(|| async { Redirect::permanent("/van") }))
+        .route("/van/documentos", get(pages::documents))
+        .route("/van/fahrtenbuch", get(pages::logbook))
+        .route("/van/financas", get(pages::finances))
+        .route("/van/login", get(login::form).post(login::submit))
+        .route("/van/logout", post(login::logout))
+        .layer(from_fn_with_state(state, guard))
+}
+
+/// Runs around every /van request: switches the area off when no encryption key
+/// is configured, refuses cross-site form posts, and adds the security headers.
+async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if state.config.van_encryption_key.is_none() {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+
+    // Browsers set this header themselves; page scripts cannot forge it. It also
+    // covers the login form, which has no session to tie a form token to.
+    let cross_site = request
+        .headers()
+        .get("sec-fetch-site")
+        .is_some_and(|site| site != "same-origin");
+    let mut response = if request.method() == Method::POST && cross_site {
+        (StatusCode::FORBIDDEN, "Forbidden").into_response()
+    } else {
+        next.run(request).await
+    };
+
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+             frame-ancestors 'none'; base-uri 'none'",
+        ),
+        (header::CACHE_CONTROL, "no-store"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    headers.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+    response
+}
+
+fn server_error(context: &str, error: impl std::fmt::Display) -> Response {
+    tracing::error!("van: {}: {}", context, error);
+    (StatusCode::INTERNAL_SERVER_ERROR, "Erro interno do servidor").into_response()
+}
