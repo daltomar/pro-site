@@ -215,6 +215,37 @@ curl -X POST https://yourdomain.com/admin/reset \
 
 ---
 
+## The /van area
+
+`/van` has its own accounts, managed only on the server. It is switched off until
+`VAN_ENCRYPTION_KEY` is set in `.env`:
+
+```bash
+openssl rand -hex 32
+```
+
+The key protects the secrets behind the phone codes. Keep a copy somewhere safe and
+separate from the database backups. If it is lost, every account needs `reset-code`.
+
+Run the account commands from the directory that contains `.env`, as the service user:
+```bash
+cd /opt/restricted-site
+sudo -u www-data ./restricted-site van-user add <username> admin
+sudo -u www-data ./restricted-site van-user add <username> driver
+sudo -u www-data ./restricted-site van-user reset-password <username>
+sudo -u www-data ./restricted-site van-user reset-code <username>
+sudo -u www-data ./restricted-site van-user block <username>
+sudo -u www-data ./restricted-site van-user unblock <username>
+sudo -u www-data ./restricted-site van-user list
+```
+
+`add` prints a password and a QR code for an authenticator app, once. The server clock
+must be correct (`timedatectl`), because the codes depend on the time.
+
+Logins and account changes are recorded in the `van_log` table.
+
+---
+
 ## Updating the binary
 
 ```bash

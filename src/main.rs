@@ -17,6 +17,7 @@ mod error;
 mod restricted;
 #[cfg(test)]
 mod tests;
+mod van;
 
 use config::Config;
 
@@ -32,6 +33,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub login_limiter: Arc<LoginLimiter>,
     pub admin_login_limiter: Arc<LoginLimiter>,
+    pub van_login_limiter: Arc<LoginLimiter>,
 }
 
 impl AppState {
@@ -42,6 +44,7 @@ impl AppState {
             config: Arc::new(config),
             login_limiter: Arc::new(RateLimiter::keyed(quota)),
             admin_login_limiter: Arc::new(RateLimiter::keyed(quota)),
+            van_login_limiter: Arc::new(RateLimiter::keyed(quota)),
         }
     }
 }
@@ -57,6 +60,23 @@ async fn main() {
     let config = Config::from_env();
     let pool = db::create_pool(&config.database_url).await;
     let server_addr = config.server_addr.clone();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = args.split_first() {
+        let result = match command.as_str() {
+            "van-user" => van::cli::run(&pool, config.van_encryption_key.as_ref(), rest).await,
+            other => Err(format!("unknown command '{other}'").into()),
+        };
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if config.van_encryption_key.is_none() {
+        tracing::warn!("VAN_ENCRYPTION_KEY is not set: /van is switched off");
+    }
 
     auth::credentials::init_dummy_hash();
 
@@ -89,6 +109,7 @@ fn build_router(state: AppState) -> Router {
         .route("/admin/users", get(admin::handlers::list_users))
         .route("/admin/revoke", post(admin::handlers::revoke))
         .route("/admin/reset", post(admin::handlers::reset))
+        .merge(van::router(state.clone()))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

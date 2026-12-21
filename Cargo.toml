@@ -17,6 +17,11 @@ rand = "0.8"
 governor = { version = "0.6", features = ["dashmap"] }
 constant_time_eq = "0.3"
 sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+chacha20poly1305 = "0.10"
+data-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
 hex = "0.4"
 dotenvy = "0.15"
 tracing = "0.1"

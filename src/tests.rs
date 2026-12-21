@@ -11,6 +11,9 @@ use crate::{auth::credentials::hash_password, build_router, config::Config, AppS
 
 const USER: &str = "test-user";
 const PASSWORD: &str = "correct-password";
+const VAN_KEY: [u8; 32] = [7; 32];
+
+mod van;
 
 fn app(pool: &PgPool) -> Router {
     let config = Config {
@@ -22,6 +25,7 @@ fn app(pool: &PgPool) -> Router {
         session_duration_secs: 3600,
         server_addr: String::new(),
         restricted_images_dir: String::new(),
+        van_encryption_key: Some(VAN_KEY),
     };
     build_router(AppState::new(pool.clone(), config))
 }

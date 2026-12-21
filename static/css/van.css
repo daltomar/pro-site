@@ -1,0 +1,55 @@
+/* Additions for /van. Colours and login card come from style.css. */
+
+.van .field label {
+  color: var(--text);
+}
+
+.van header {
+  margin-bottom: 2rem;
+}
+
+.van nav {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border-mid);
+}
+
+.van nav a {
+  padding: 0.6rem 1rem 0.6rem 0;
+  margin-right: 0.5rem;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.van nav a:hover {
+  color: var(--text-bright);
+}
+
+.van nav a[aria-current] {
+  color: var(--text-bright);
+  font-weight: bold;
+  text-decoration: underline;
+}
+
+.van a:focus-visible,
+.van button:focus-visible,
+.van input:focus-visible {
+  outline: 2px solid var(--text-bright);
+  outline-offset: 2px;
+}
+
+.van header form {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.van header button {
+  width: auto;
+  margin: 0;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.875rem;
+}
