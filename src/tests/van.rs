@@ -18,10 +18,16 @@ use crate::van::{
 
 const PAGES: [&str; 4] = ["/van", "/van/documentos", "/van/fahrtenbuch", "/van/financas"];
 
-/// A separate directory per test database.
-pub fn files_dir(pool: &PgPool) -> PathBuf {
+fn files_dir(pool: &PgPool) -> PathBuf {
     let name = pool.connect_options().get_database().unwrap().to_string();
-    let dir = std::env::temp_dir().join("pro-site-tests").join(name);
+    std::env::temp_dir().join("pro-site-tests").join(name)
+}
+
+/// An empty directory for one test. Test databases reuse their names, so files
+/// of an earlier run may still be there.
+pub fn new_files_dir(pool: &PgPool) -> PathBuf {
+    let dir = files_dir(pool);
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -330,21 +336,46 @@ impl Session {
     }
 
     async fn upload(&self, token: &str, title: &str, file: &[u8]) -> Response {
+        let fields = [("form_token", token), ("title", title), ("category", "insurance"), ("date", "2026-03-01")];
+        self.multipart("/van/documentos", &fields, file).await
+    }
+
+    async fn multipart(&self, path: &str, fields: &[(&str, &str)], file: &[u8]) -> Response {
         let mut body = Vec::new();
-        for (name, value) in
-            [("form_token", token), ("title", title), ("category", "insurance"), ("date", "2026-03-01")]
-        {
+        for (name, value) in fields {
             body.extend(format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").bytes());
         }
         body.extend(b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../../x.html\"\r\nContent-Type: text/html\r\n\r\n");
         body.extend(file);
         body.extend(b"\r\n--B--\r\n");
-        let request = Request::post("/van/documentos")
+        let request = Request::post(path)
             .header(header::CONTENT_TYPE, "multipart/form-data; boundary=B")
             .header(header::COOKIE, &self.cookie)
             .body(Body::from(body))
             .unwrap();
         self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    /// Sends the form for a finance entry. `path` is the list (new) or one entry (edit).
+    async fn entry(
+        &self,
+        path: &str,
+        id: Uuid,
+        (kind, amount, date, description): (&str, &str, &str, &str),
+        document: &str,
+        file: &[u8],
+    ) -> StatusCode {
+        let id = id.to_string();
+        let fields = [
+            ("form_token", self.token.as_str()),
+            ("entry_id", &id),
+            ("kind", kind),
+            ("amount", amount),
+            ("date", date),
+            ("description", description),
+            ("document_id", document),
+        ];
+        self.multipart(path, &fields, file).await.status()
     }
 }
 
@@ -687,4 +718,141 @@ async fn the_driver_list_can_be_managed(pool: PgPool) {
     let edit = format!("{LOGBOOK}/{}/editar", trip_ids(&pool).await[0]);
     assert!(text(admin.get(&edit).await).await.contains(">Dono Completo</option>"));
     assert_eq!(admin.post(&edit, &trip(owner, "2026-05-01T08:05", "", "")).await, StatusCode::SEE_OTHER);
+}
+
+const FINANCES: &str = "/van/financas";
+
+/// The table rows as (date, description, amount, balance), without markup.
+async fn entry_rows(session: &Session) -> Vec<Vec<String>> {
+    let page = text(session.get(FINANCES).await).await;
+    let Some(body) = page.split("<tbody>").nth(1) else { return Vec::new() };
+    let strip = |cell: &str| {
+        let (mut out, mut in_tag) = (String::new(), false);
+        for c in cell.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out.replace(" Editar", "")
+    };
+    body.split("</tbody>").next().unwrap().split("</tr>").filter(|r| r.contains("<td"))
+        .map(|r| r.split("</td>").take(4).map(strip).collect())
+        .collect()
+}
+
+#[sqlx::test]
+async fn the_balance_starts_at_zero_and_follows_the_dates(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let new = Uuid::new_v4;
+    assert!(entry_rows(&admin).await.is_empty());
+
+    let ok = StatusCode::SEE_OTHER;
+    assert_eq!(admin.entry(FINANCES, new(), ("expense", "80,50", "2026-03-10", "Diesel"), "", b"").await, ok);
+    assert_eq!(admin.entry(FINANCES, new(), ("revenue", "1.000", "2026-03-05", "Aluguel"), "", b"").await, ok);
+    let last = new();
+    assert_eq!(admin.entry(FINANCES, last, ("expense", "20", "2026-03-10", "Lavagem"), "", b"").await, ok);
+    // The same form sent twice.
+    assert_eq!(admin.entry(FINANCES, last, ("expense", "20", "2026-03-10", "Lavagem"), "", PDF).await, ok);
+    assert_eq!(stored_files(&pool), 0);
+
+    assert_eq!(
+        entry_rows(&admin).await,
+        [
+            ["10/03/2026", "Lavagem", "-20,00", "899,50"],
+            ["10/03/2026", "Diesel", "-80,50", "919,50"],
+            ["05/03/2026", "Aluguel", "+1.000,00", "1.000,00"],
+            ["05/03/2026", "Saldo inicial", "", "0,00"],
+        ]
+    );
+
+    let path = format!("{FINANCES}/{last}");
+    let form = text(admin.get(&path).await).await;
+    assert!(form.contains(r#"value="20,00""#) && form.contains(r#"value="expense" selected"#));
+    assert_eq!(admin.entry(&path, last, ("revenue", "20", "2026-03-01", "Troco"), "", b"").await, ok);
+    let rows = entry_rows(&admin).await;
+    assert_eq!(rows[0][3], "939,50");
+    assert_eq!(rows[2], ["01/03/2026", "Troco", "+20,00", "20,00"]);
+    assert_eq!(rows[3], ["01/03/2026", "Saldo inicial", "", "0,00"]);
+
+    assert_eq!(admin.post(&format!("{path}/excluir"), "").await, ok);
+    assert_eq!(entry_rows(&admin).await.len(), 3);
+    assert_eq!(admin.entry(&path, last, ("revenue", "20", "2026-03-01", "x"), "", PDF).await, StatusCode::NOT_FOUND);
+    assert_eq!(stored_files(&pool), 0);
+}
+
+#[sqlx::test]
+async fn entries_can_be_linked_to_documents(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let (ok, bad) = (StatusCode::SEE_OTHER, StatusCode::BAD_REQUEST);
+
+    // A file sent with the entry becomes a receipt under Documentos.
+    let first = Uuid::new_v4();
+    assert_eq!(admin.entry(FINANCES, first, ("expense", "300", "2026-04-02", "Freios"), "", PDF).await, ok);
+    let document = document_id(&pool).await;
+    assert!(text(admin.get("/van/documentos").await).await.contains("Recibo · 02/04/2026 · PDF"));
+    let link = format!(r#"href="/van/arquivos/{document}""#);
+    assert!(text(admin.get(FINANCES).await).await.contains(&link));
+
+    // It can be reused, and cannot be deleted while linked.
+    let second = Uuid::new_v4();
+    let reuse = document.to_string();
+    assert_eq!(admin.entry(FINANCES, second, ("expense", "5", "2026-04-03", "Taxa"), &reuse, b"").await, ok);
+    let delete = format!("/van/documentos/{document}/excluir");
+    assert_eq!(admin.post(&delete, "").await, bad);
+    assert_eq!(stored_files(&pool), 1);
+    for id in [first, second] {
+        let path = format!("{FINANCES}/{id}");
+        assert_eq!(admin.entry(&path, id, ("expense", "5", "2026-04-03", "x"), "", b"").await, ok);
+    }
+    assert_eq!(admin.post(&delete, "").await, ok);
+    assert_eq!(stored_files(&pool), 0);
+
+    // Nothing is saved, neither entry nor file, if any part is wrong.
+    let id = Uuid::new_v4();
+    let good = ("expense", "5", "2026-04-03", "x");
+    for (fields, linked, file) in [
+        (("expense", "abc", "2026-04-03", "x"), "", PDF),
+        (("expense", "5", "", "x"), "", PDF),
+        (("expense", "5", "2026-04-03", ""), "", PDF),
+        (("other", "5", "2026-04-03", "x"), "", PDF),
+        (good, "", &b"<html>"[..]),
+        (good, reuse.as_str(), b""), // deleted above
+        (good, "nonsense", b""),
+    ] {
+        assert_eq!(admin.entry(FINANCES, id, fields, linked, file).await, bad, "{fields:?} {linked}");
+    }
+    assert_eq!(entry_rows(&admin).await.len(), 3);
+    assert_eq!(stored_files(&pool), 0);
+}
+
+#[sqlx::test]
+async fn drivers_can_only_read_finances(pool: PgPool) {
+    let app = app(&pool);
+    let admin = Session::start(&pool, &app, "owner", "admin").await;
+    let driver = Session::start(&pool, &app, "friend", "driver").await;
+    let id = Uuid::new_v4();
+    let fields = ("expense", "300", "2026-04-02", "Freios <b>");
+    admin.entry(FINANCES, id, fields, "", PDF).await;
+
+    let page = text(driver.get(FINANCES).await).await;
+    assert!(page.contains("Freios &lt;b&gt;") && page.contains("-300,00"));
+    assert!(!page.contains("Editar") && !page.contains("Adicionar"));
+
+    let path = format!("{FINANCES}/{id}");
+    assert_eq!(driver.get(&path).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(driver.entry(FINANCES, Uuid::new_v4(), fields, "", b"").await, StatusCode::FORBIDDEN);
+    assert_eq!(driver.entry(&path, id, fields, "", b"").await, StatusCode::FORBIDDEN);
+    assert_eq!(driver.post(&format!("{path}/excluir"), "").await, StatusCode::FORBIDDEN);
+
+    for target in [FINANCES, path.as_str()] {
+        let forged = admin.multipart(target, &[("form_token", "x")], b"").await;
+        assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+        assert_eq!(send(&app, "POST", target, &[], "").await.status(), StatusCode::SEE_OTHER);
+    }
+    assert_eq!(entry_rows(&admin).await.len(), 2);
 }

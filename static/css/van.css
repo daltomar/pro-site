@@ -210,3 +210,82 @@
 .van .links a {
   margin-right: 1rem;
 }
+
+/* ── Finanças ────────────────────────────────────────────── */
+
+.van .balance {
+  font-size: 1.1rem;
+}
+
+.van .balance strong {
+  color: var(--text-bright);
+}
+
+.van .entries {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.van .entries th,
+.van .entries td {
+  padding: 0.6rem 0.5rem 0.6rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-mid);
+}
+
+.van .entries td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+
+.van .entries th:nth-child(n + 3),
+.van .entries td:nth-child(n + 3) {
+  padding-right: 0;
+  padding-left: 0.5rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.van .entries .revenue {
+  color: var(--text-bright);
+}
+
+.van .entries .expense {
+  color: #ff8080;
+}
+
+/* The document link covers its whole row; "Editar" stays on top of it. */
+.van .entries .linked {
+  position: relative;
+}
+
+.van .entries .linked:hover {
+  background: #001a0a;
+}
+
+.van .entries .row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.van .entries .edit {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  margin-left: 0.5rem;
+  color: var(--text);
+}
+
+@media (max-width: 480px) {
+  .van .entries {
+    font-size: 0.75rem;
+  }
+
+  .van .entries .edit {
+    display: block;
+    width: max-content;
+    margin: 0.4rem 0 0;
+  }
+}

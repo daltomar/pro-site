@@ -17,6 +17,7 @@ pub mod cli;
 pub mod crypto;
 mod documents;
 mod drivers;
+mod finances;
 mod forms;
 mod logbook;
 mod login;
@@ -25,6 +26,7 @@ mod session;
 mod vehicle;
 
 pub fn router(state: AppState) -> Router<AppState> {
+    let upload_limit = DefaultBodyLimit::max(documents::MAX_UPLOAD_BYTES);
     Router::new()
         .route("/van", get(vehicle::overview))
         .route("/van/", get(|| async { Redirect::permanent("/van") }))
@@ -34,9 +36,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/van/vencimentos/:id/excluir", post(vehicle::delete_due_date))
         .route(
             "/van/documentos",
-            get(documents::list)
-                .post(documents::upload)
-                .layer(DefaultBodyLimit::max(documents::MAX_UPLOAD_BYTES)),
+            get(documents::list).post(documents::upload).layer(upload_limit.clone()),
         )
         .route("/van/documentos/:id", get(documents::edit_form).post(documents::edit))
         .route("/van/documentos/:id/excluir", post(documents::delete))
@@ -47,7 +47,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/van/fahrtenbuch/:id/excluir", post(logbook::delete))
         .route("/van/motoristas", get(drivers::list).post(drivers::add))
         .route("/van/motoristas/:id", post(drivers::edit))
-        .route("/van/financas", get(pages::finances))
+        .route("/van/financas", get(finances::list).post(finances::add).layer(upload_limit.clone()))
+        .route("/van/financas/:id", get(finances::edit_form).post(finances::edit).layer(upload_limit))
+        .route("/van/financas/:id/excluir", post(finances::delete))
         .route("/van/login", get(login::form).post(login::submit))
         .route("/van/logout", post(login::logout))
         .layer(from_fn_with_state(state, guard))
