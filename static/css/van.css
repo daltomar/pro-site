@@ -53,3 +53,123 @@
   padding: 0.4rem 0.9rem;
   font-size: 0.875rem;
 }
+
+/* ── Forms ───────────────────────────────────────────────── */
+
+.van h2 {
+  font-size: 1.1rem;
+  margin-top: 2rem;
+}
+
+.van .field select {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-mid);
+}
+
+.van input[type="date"] {
+  color-scheme: dark;
+}
+
+.van select:focus-visible,
+.van summary:focus-visible {
+  outline: 2px solid var(--text-bright);
+  outline-offset: 2px;
+}
+
+.van details {
+  border: 1px solid var(--border-mid);
+  margin: 0 0 1.5rem;
+}
+
+.van summary {
+  padding: 0.75rem 1rem;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.van details form {
+  padding: 0.5rem 1rem 1rem;
+}
+
+.van .delete {
+  margin-top: 2rem;
+  border-color: #6e2e2e;
+}
+
+.van .delete summary,
+.van .delete button {
+  color: #ff8080;
+  border-color: #6e2e2e;
+}
+
+.van .delete button:hover {
+  background: #6e2e2e;
+  color: #ffffff;
+}
+
+/* ── Lists ───────────────────────────────────────────────── */
+
+.van .items {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+}
+
+.van .items li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border-mid);
+}
+
+.van .items li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.van .items .title {
+  color: var(--text-bright);
+  font-weight: bold;
+}
+
+.van .items small {
+  display: block;
+}
+
+.van .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+
+.van .soon,
+.van .soon .title {
+  color: #ffcc44;
+}
+
+.van .overdue,
+.van .overdue .title {
+  color: #ff8080;
+}
+
+.van dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: 0.4rem 1rem;
+  margin: 0 0 1.5rem;
+}
+
+.van dd {
+  margin: 0;
+  color: var(--text-bright);
+  overflow-wrap: anywhere;
+}

@@ -74,9 +74,7 @@ async fn main() {
         return;
     }
 
-    if config.van_encryption_key.is_none() {
-        tracing::warn!("VAN_ENCRYPTION_KEY is not set: /van is switched off");
-    }
+    van::check_config(&config).await;
 
     auth::credentials::init_dummy_hash();
 

@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, path::PathBuf};
 
 use crate::van::crypto::{parse_key, EncryptionKey};
 
@@ -13,6 +13,7 @@ pub struct Config {
     pub restricted_images_dir: String,
     /// Without this key the /van area is switched off.
     pub van_encryption_key: Option<EncryptionKey>,
+    pub van_files_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -37,6 +38,7 @@ impl Config {
             van_encryption_key: env::var("VAN_ENCRYPTION_KEY").ok().filter(|k| !k.is_empty()).map(
                 |k| parse_key(&k).expect("VAN_ENCRYPTION_KEY must be 64 hexadecimal characters"),
             ),
+            van_files_dir: env::var("VAN_FILES_DIR").ok().filter(|d| !d.is_empty()).map(PathBuf::from),
         }
     }
 }

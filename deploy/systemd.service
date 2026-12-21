@@ -10,6 +10,8 @@ EnvironmentFile=/opt/restricted-site/.env
 ExecStart=/opt/restricted-site/restricted-site
 Restart=on-failure
 RestartSec=5
+# Needed if the unit restricts writing (ProtectSystem=strict)
+ReadWritePaths=-/opt/van-files
 
 [Install]
 WantedBy=multi-user.target

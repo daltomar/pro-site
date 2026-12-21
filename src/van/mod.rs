@@ -2,7 +2,7 @@
 //! It shares nothing with the restricted area or /admin except the database.
 
 use axum::{
-    extract::{Request, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{header, HeaderValue, Method, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Redirect, Response},
@@ -10,25 +10,57 @@ use axum::{
     Router,
 };
 
-use crate::AppState;
+use crate::{config::Config, AppState};
 
 pub mod accounts;
 pub mod cli;
 pub mod crypto;
+mod documents;
+mod forms;
 mod login;
 mod pages;
 mod session;
+mod vehicle;
 
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/van", get(pages::overview))
+        .route("/van", get(vehicle::overview))
         .route("/van/", get(|| async { Redirect::permanent("/van") }))
-        .route("/van/documentos", get(pages::documents))
+        .route("/van/veiculo", get(vehicle::edit_form).post(vehicle::edit))
+        .route("/van/vencimentos", post(vehicle::add_due_date))
+        .route("/van/vencimentos/:id", get(vehicle::due_date_form).post(vehicle::edit_due_date))
+        .route("/van/vencimentos/:id/excluir", post(vehicle::delete_due_date))
+        .route(
+            "/van/documentos",
+            get(documents::list)
+                .post(documents::upload)
+                .layer(DefaultBodyLimit::max(documents::MAX_UPLOAD_BYTES)),
+        )
+        .route("/van/documentos/:id", get(documents::edit_form).post(documents::edit))
+        .route("/van/documentos/:id/excluir", post(documents::delete))
+        .route("/van/arquivos/:id", get(documents::file))
         .route("/van/fahrtenbuch", get(pages::logbook))
         .route("/van/financas", get(pages::finances))
         .route("/van/login", get(login::form).post(login::submit))
         .route("/van/logout", post(login::logout))
         .layer(from_fn_with_state(state, guard))
+}
+
+/// Reports configuration problems in the log at startup rather than at the first upload.
+pub async fn check_config(config: &Config) {
+    if config.van_encryption_key.is_none() {
+        tracing::warn!("VAN_ENCRYPTION_KEY is not set: /van is switched off");
+        return;
+    }
+    let Some(dir) = &config.van_files_dir else {
+        tracing::warn!("VAN_FILES_DIR is not set: /van cannot store documents");
+        return;
+    };
+    let probe = dir.join(".write-test");
+    match tokio::fs::write(&probe, b"").await {
+        Ok(()) => drop(tokio::fs::remove_file(&probe).await),
+        Err(e) => tracing::error!("VAN_FILES_DIR ({}) is not writable: {}", dir.display(), e),
+    }
 }
 
 /// Runs around every /van request: switches the area off when no encryption key
