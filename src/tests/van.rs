@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::{app, VAN_KEY};
+use super::{app, app_with, VAN_KEY};
 use crate::van::{
     accounts,
     crypto::{code_at_step, step_at},
@@ -471,6 +471,41 @@ async fn vehicle_data_and_due_dates_can_be_edited(pool: PgPool) {
     assert!(text(admin.get("/van").await).await.contains("31/12/2199"));
     assert_eq!(admin.post(&format!("{path}/excluir"), "").await, StatusCode::SEE_OTHER);
     assert_eq!(admin.post(&format!("{path}/excluir"), "").await, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn the_fahrtenbuch_can_be_hidden_without_losing_trips(pool: PgPool) {
+    let shown = app(&pool);
+    let admin = Session::start(&pool, &shown, "owner", "admin").await;
+    let owner = driver_id(&pool, "owner").await;
+    admin.post(LOGBOOK, &trip(owner, "2026-05-01T08:00", "2026-05-01T09:00", "")).await;
+    let id = trip_ids(&pool).await[0];
+    let path = format!("{LOGBOOK}/{id}");
+
+    let hidden = app_with(&pool, false);
+    let cookie = [("cookie", admin.cookie.as_str())];
+    for page in ["/van", "/van/documentos", "/van/financas"] {
+        let response = send(&hidden, "GET", page, &cookie, "").await;
+        assert_eq!(response.status(), StatusCode::OK, "{page}");
+        let body = text(response).await;
+        for word in ["ahrtenbuch", "/van/motoristas", "iage"] {
+            assert!(!body.contains(word), "{page} shows {word}");
+        }
+    }
+    for page in [LOGBOOK, &path, &format!("{path}/editar"), "/van/motoristas"] {
+        assert_eq!(send(&hidden, "GET", page, &cookie, "").await.status(), StatusCode::NOT_FOUND, "{page}");
+    }
+    let form = format!("form_token={}&{}", admin.token, trip(owner, "2026-05-02T08:00", "", ""));
+    for page in [LOGBOOK, &format!("{path}/excluir"), "/van/motoristas"] {
+        assert_eq!(send(&hidden, "POST", page, &cookie, &form).await.status(), StatusCode::NOT_FOUND, "{page}");
+    }
+
+    // Accounts created meanwhile are on the driver list once it is shown again.
+    create(&pool, "friend", "driver").await;
+    let shown = app(&pool);
+    let page = text(send(&shown, "GET", LOGBOOK, &cookie, "").await).await;
+    assert!(page.contains(&path) && page.contains("friend"));
+    assert_eq!(trip_ids(&pool).await, [id]);
 }
 
 #[sqlx::test]

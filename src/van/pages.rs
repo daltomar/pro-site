@@ -4,10 +4,11 @@ use chrono::NaiveDate;
 use super::session::{VanUser, IDLE_SECS};
 use crate::restricted::handlers::html_escape;
 
+const FAHRTENBUCH: &str = "/van/fahrtenbuch";
 const MENU: [(&str, &str); 4] = [
     ("/van", "Visão geral"),
     ("/van/documentos", "Documentos"),
-    ("/van/fahrtenbuch", "Fahrtenbuch"),
+    (FAHRTENBUCH, "Fahrtenbuch"),
     ("/van/financas", "Finanças"),
 ];
 
@@ -51,6 +52,9 @@ pub fn delete_form(user: &VanUser, action: &str, label: &str, consequence: &str)
 pub fn page(user: &VanUser, path: &str, title: &str, content: &str) -> Html<String> {
     let mut menu = String::new();
     for (href, label) in MENU {
+        if href == FAHRTENBUCH && !user.fahrtenbuch {
+            continue;
+        }
         let current = if href == path { r#" aria-current="page""# } else { "" };
         menu.push_str(&format!(r#"<a href="{href}"{current}>{label}</a>"#));
     }

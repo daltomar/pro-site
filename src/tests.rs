@@ -16,6 +16,10 @@ const VAN_KEY: [u8; 32] = [7; 32];
 mod van;
 
 fn app(pool: &PgPool) -> Router {
+    app_with(pool, true)
+}
+
+fn app_with(pool: &PgPool, van_fahrtenbuch: bool) -> Router {
     let config = Config {
         database_url: String::new(),
         admin_secret: "secret".into(),
@@ -27,6 +31,7 @@ fn app(pool: &PgPool) -> Router {
         restricted_images_dir: String::new(),
         van_encryption_key: Some(VAN_KEY),
         van_files_dir: Some(van::new_files_dir(pool)),
+        van_fahrtenbuch,
     };
     build_router(AppState::new(pool.clone(), config))
 }

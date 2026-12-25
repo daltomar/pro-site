@@ -238,6 +238,10 @@ If the systemd unit uses `ProtectSystem=strict`, it also needs
 `ReadWritePaths=/opt/van-files`. NGINX needs the `/van/(documentos|financas)` block from
 `deploy/nginx.conf`. Include the directory in the backups, together with the database.
 
+The Fahrtenbuch and its driver list are hidden by default. To show them, set
+`VAN_FAHRTENBUCH=true` in `.env` and restart the service. Hiding them again keeps all
+trips in the database.
+
 Run the account commands from the directory that contains `.env`, as the service user:
 ```bash
 cd /opt/restricted-site

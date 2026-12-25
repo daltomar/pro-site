@@ -23,6 +23,8 @@ pub struct VanUser {
     pub username: String,
     pub is_admin: bool,
     pub token_hash: String,
+    /// Whether the menu shows the Fahrtenbuch.
+    pub fahrtenbuch: bool,
     form_token: String,
 }
 
@@ -68,6 +70,7 @@ impl FromRequestParts<AppState> for VanUser {
             username: row.get("username"),
             is_admin: row.get::<String, _>("role") == "admin",
             token_hash,
+            fahrtenbuch: state.config.van_fahrtenbuch,
             // Derived from the cookie value, which other sites cannot read.
             form_token: hex::encode(Sha256::digest([b"form:".as_slice(), &raw_token].concat())),
         })

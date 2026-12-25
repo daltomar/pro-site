@@ -14,6 +14,8 @@ pub struct Config {
     /// Without this key the /van area is switched off.
     pub van_encryption_key: Option<EncryptionKey>,
     pub van_files_dir: Option<PathBuf>,
+    /// Shows the Fahrtenbuch and its driver list. Hidden unless set to true.
+    pub van_fahrtenbuch: bool,
 }
 
 impl Config {
@@ -39,6 +41,9 @@ impl Config {
                 |k| parse_key(&k).expect("VAN_ENCRYPTION_KEY must be 64 hexadecimal characters"),
             ),
             van_files_dir: env::var("VAN_FILES_DIR").ok().filter(|d| !d.is_empty()).map(PathBuf::from),
+            van_fahrtenbuch: env::var("VAN_FAHRTENBUCH").ok().filter(|v| !v.is_empty()).is_some_and(
+                |v| v.parse().expect("VAN_FAHRTENBUCH must be true or false"),
+            ),
         }
     }
 }

@@ -27,7 +27,7 @@ mod vehicle;
 
 pub fn router(state: AppState) -> Router<AppState> {
     let upload_limit = DefaultBodyLimit::max(documents::MAX_UPLOAD_BYTES);
-    Router::new()
+    let mut router = Router::new()
         .route("/van", get(vehicle::overview))
         .route("/van/", get(|| async { Redirect::permanent("/van") }))
         .route("/van/veiculo", get(vehicle::edit_form).post(vehicle::edit))
@@ -41,18 +41,22 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/van/documentos/:id", get(documents::edit_form).post(documents::edit))
         .route("/van/documentos/:id/excluir", post(documents::delete))
         .route("/van/arquivos/:id", get(documents::file))
-        .route("/van/fahrtenbuch", get(logbook::list).post(logbook::add))
-        .route("/van/fahrtenbuch/:id", get(logbook::show))
-        .route("/van/fahrtenbuch/:id/editar", get(logbook::edit_form).post(logbook::edit))
-        .route("/van/fahrtenbuch/:id/excluir", post(logbook::delete))
-        .route("/van/motoristas", get(drivers::list).post(drivers::add))
-        .route("/van/motoristas/:id", post(drivers::edit))
         .route("/van/financas", get(finances::list).post(finances::add).layer(upload_limit.clone()))
         .route("/van/financas/:id", get(finances::edit_form).post(finances::edit).layer(upload_limit))
         .route("/van/financas/:id/excluir", post(finances::delete))
         .route("/van/login", get(login::form).post(login::submit))
-        .route("/van/logout", post(login::logout))
-        .layer(from_fn_with_state(state, guard))
+        .route("/van/logout", post(login::logout));
+    // While hidden, these pages do not exist. Their data stays in the database.
+    if state.config.van_fahrtenbuch {
+        router = router
+            .route("/van/fahrtenbuch", get(logbook::list).post(logbook::add))
+            .route("/van/fahrtenbuch/:id", get(logbook::show))
+            .route("/van/fahrtenbuch/:id/editar", get(logbook::edit_form).post(logbook::edit))
+            .route("/van/fahrtenbuch/:id/excluir", post(logbook::delete))
+            .route("/van/motoristas", get(drivers::list).post(drivers::add))
+            .route("/van/motoristas/:id", post(drivers::edit));
+    }
+    router.layer(from_fn_with_state(state, guard))
 }
 
 /// Reports configuration problems in the log at startup rather than at the first upload.
