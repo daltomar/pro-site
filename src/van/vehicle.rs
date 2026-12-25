@@ -138,16 +138,18 @@ async fn render_overview(state: &AppState, user: &VanUser, error: Option<&str>) 
     (status, pages::page(user, PATH, "Visão geral", &content)).into_response()
 }
 
+/// A block that starts closed, so the due dates stay the first thing in view.
 fn section(title: &str, fields: &[Field], values: &Values) -> String {
     let rows: String = fields
         .iter()
         .filter_map(|f| values.get(f.key).map(|v| format!("<dt>{}</dt><dd>{}</dd>", f.label, esc(v))))
         .collect();
-    if rows.is_empty() {
-        format!("<h2>{title}</h2><p>Ainda não preenchido.</p>")
+    let content = if rows.is_empty() {
+        "<p>Ainda não preenchido.</p>".to_string()
     } else {
-        format!("<h2>{title}</h2><dl>{rows}</dl>")
-    }
+        format!("<dl>{rows}</dl>")
+    };
+    format!(r#"<details class="section"><summary><h2>{title}</h2></summary>{content}</details>"#)
 }
 
 /// CSS class and wording for a date that is `days` away.

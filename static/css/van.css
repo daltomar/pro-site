@@ -54,6 +54,58 @@
   font-size: 0.875rem;
 }
 
+.van .menu-narrow {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .van .menu-wide {
+    display: none;
+  }
+
+  .van .menu-narrow {
+    display: block;
+    margin: 0;
+  }
+
+  .van .menu-narrow summary {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    list-style: none;
+  }
+
+  .van .menu-narrow summary::-webkit-details-marker {
+    display: none;
+  }
+
+  /* Three bars. */
+  .van .bars {
+    width: 1.4rem;
+    height: 1rem;
+    border-top: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat;
+  }
+
+  .van .menu-narrow nav {
+    display: block;
+    border-top: 1px solid var(--border-mid);
+  }
+
+  .van .menu-narrow nav a {
+    display: block;
+    margin: 0;
+    padding: 0.8rem 1rem;
+  }
+
+  .van .menu-narrow form {
+    justify-content: space-between;
+    margin: 0;
+    padding: 0.75rem 1rem;
+  }
+}
+
 /* ── Forms ───────────────────────────────────────────────── */
 
 .van h2 {
@@ -93,6 +145,17 @@
 }
 
 .van details form {
+  padding: 0.5rem 1rem 1rem;
+}
+
+.van .section summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.van .section > dl,
+.van .section > p {
+  margin: 0;
   padding: 0.5rem 1rem 1rem;
 }
 
