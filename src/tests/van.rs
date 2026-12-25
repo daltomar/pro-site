@@ -455,6 +455,10 @@ async fn vehicle_data_and_due_dates_can_be_edited(pool: PgPool) {
     let long = format!("plate={}", "x".repeat(201));
     assert_eq!(admin.post("/van/veiculo", &long).await, StatusCode::BAD_REQUEST);
     let page = text(admin.get("/van").await).await;
+    // Both blocks can be opened and start closed.
+    for title in ["Veículo", "Seguro"] {
+        assert!(page.contains(&format!(r#"<details class="section"><summary><h2>{title}</h2>"#)), "{title}");
+    }
     assert!(page.contains("<dt>Placa</dt><dd>B-XY 123</dd>") && page.contains("<dd>&lt;script&gt;</dd>"));
 
     for bad in ["label=HU&due_on=", "label=&due_on=2020-01-01", "label=HU&due_on=2026-02-30"] {

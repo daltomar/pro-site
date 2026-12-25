@@ -63,22 +63,32 @@ pub fn page(user: &VanUser, path: &str, title: &str, content: &str) -> Html<Stri
         r#"<meta http-equiv="refresh" content="{}; url=/van/login?expired=1">"#,
         IDLE_SECS + 5
     );
-    let body = format!(
-        r#"<main class="van">
-  <header>
-    <nav aria-label="Menu">{menu}</nav>
+    let menu = format!(
+        r#"<nav aria-label="Menu">{menu}</nav>
     <form method="post" action="/van/logout">
       {token}
       <span>{username} ({role})</span>
       <button type="submit">Sair</button>
-    </form>
-  </header>
-  <h1>{title}</h1>
-  {content}
-</main>"#,
+    </form>"#,
         token = token_field(user),
         username = esc(&user.username),
         role = if user.is_admin { "administrador" } else { "motorista" },
+    );
+    // The menu is there twice and the stylesheet shows one of them: a hamburger
+    // menu on phones, a row of links elsewhere. This needs no script, which the
+    // Content-Security-Policy would block.
+    let body = format!(
+        r#"<main class="van">
+  <header>
+    <details class="menu-narrow">
+      <summary><span class="bars" aria-hidden="true"></span>Menu</summary>
+      {menu}
+    </details>
+    <div class="menu-wide">{menu}</div>
+  </header>
+  <h1>{title}</h1>
+  {content}
+</main>"#
     );
     document(title, &refresh, "", &body)
 }
