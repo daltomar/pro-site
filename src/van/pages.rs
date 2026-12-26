@@ -68,6 +68,7 @@ pub fn page(user: &VanUser, path: &str, title: &str, content: &str) -> Html<Stri
     <form method="post" action="/van/logout">
       {token}
       <span>{username} ({role})</span>
+      <a href="/van/senha">Alterar senha</a>
       <button type="submit">Sair</button>
     </form>"#,
         token = token_field(user),

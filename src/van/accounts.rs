@@ -1,10 +1,14 @@
 //! Account management. Used only from the command line on the server; no web
-//! request can create, reset or unblock an account.
+//! request can create, reset or unblock an account. The one exception is
+//! `change_password`, with which users replace their own password.
 
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use super::crypto::{self, EncryptionKey, SECRET_LEN};
+use super::{
+    crypto::{self, EncryptionKey, SECRET_LEN},
+    session::VanUser,
+};
 use crate::auth::credentials::hash_password;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -73,6 +77,36 @@ pub async fn reset_password(pool: &PgPool, username: &str) -> Result<String> {
     tx.commit().await?;
     log(pool, Some(username), None, "password reset").await;
     Ok(password)
+}
+
+/// Replaces the password whose hash is `old_hash` and ends the user's other
+/// sessions. Returns false if the password is no longer that one.
+pub async fn change_password(
+    pool: &PgPool,
+    user: &VanUser,
+    old_hash: &str,
+    new: &str,
+) -> Result<bool> {
+    let new_hash = hash_password(new).map_err(|e| e.to_string())?;
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE van_users SET password_hash = $3 WHERE id = $1 AND password_hash = $2 AND active",
+    )
+    .bind(user.id)
+    .bind(old_hash)
+    .bind(new_hash)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    sqlx::query("DELETE FROM van_sessions WHERE user_id = $1 AND token_hash <> $2")
+        .bind(user.id)
+        .bind(&user.token_hash)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn reset_code(

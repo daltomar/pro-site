@@ -319,7 +319,11 @@ impl Session {
     async fn start(pool: &PgPool, app: &Router, username: &str, role: &str) -> Self {
         let account = create(pool, username, role).await;
         let ip = format!("10.9.0.{}", username.len());
-        let cookie = login(app, username, &account.password, &account.code(), &ip).await.unwrap();
+        Self::open(app, username, &account, &ip).await
+    }
+
+    async fn open(app: &Router, username: &str, account: &Account, ip: &str) -> Self {
+        let cookie = login(app, username, &account.password, &account.code(), ip).await.unwrap();
         let page = text(send(app, "GET", "/van", &[("cookie", &cookie)], "").await).await;
         let token = page.split(r#"name="form_token" value=""#).nth(1).unwrap();
         let token = token.split('"').next().unwrap().to_string();
@@ -475,6 +479,69 @@ async fn vehicle_data_and_due_dates_can_be_edited(pool: PgPool) {
     assert!(text(admin.get("/van").await).await.contains("31/12/2199"));
     assert_eq!(admin.post(&format!("{path}/excluir"), "").await, StatusCode::SEE_OTHER);
     assert_eq!(admin.post(&format!("{path}/excluir"), "").await, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn users_can_change_their_own_password(pool: PgPool) {
+    let app = app(&pool);
+    let owner = Session::start(&pool, &app, "owner", "admin").await;
+    let account = create(&pool, "friend", "driver").await;
+    let friend = Session::open(&app, "friend", &account, "10.1.0.1").await;
+    forget_used_codes(&pool).await;
+    let elsewhere = Session::open(&app, "friend", &account, "10.1.0.2").await;
+    let old = account.password.clone();
+    const PATH: &str = "/van/senha";
+    // The spaces at the ends are part of the password.
+    let new = " uma senha nova ç ";
+    let encoded = "+uma+senha+nova+%C3%A7+";
+
+    assert_eq!(status(&app, PATH, "").await, StatusCode::SEE_OTHER);
+    assert!(text(friend.get("/van").await).await.contains(PATH));
+    let good = format!("current={old}&new={encoded}&repeat={encoded}");
+    assert_eq!(send(&app, "POST", PATH, &[], &good).await.status(), StatusCode::SEE_OTHER);
+    let forged = send(&app, "POST", PATH, &[("cookie", &friend.cookie)], &good).await;
+    assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+
+    let long = "x".repeat(129);
+    for bad in [
+        format!("current=wrong&new={encoded}&repeat={encoded}"),
+        format!("current={old}&new={encoded}&repeat=something-else"),
+        format!("current={old}&new=elevenchars&repeat=elevenchars"),
+        format!("current={old}&new={long}&repeat={long}"),
+        format!("current={old}&new={old}&repeat={old}"),
+        String::new(),
+    ] {
+        assert_eq!(friend.post(PATH, &bad).await, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(elsewhere.get("/van").await.status(), StatusCode::OK);
+
+    // A user name in the form changes nothing: it is always the own account.
+    assert_eq!(friend.post(PATH, &format!("{good}&username=owner")).await, StatusCode::SEE_OTHER);
+    assert_eq!(friend.get("/van/senha?alterada=1").await.status(), StatusCode::OK);
+    assert_eq!(elsewhere.get("/van").await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(owner.get("/van").await.status(), StatusCode::OK);
+
+    forget_used_codes(&pool).await;
+    assert!(login(&app, "friend", &old, &account.code(), "10.1.0.3").await.is_none());
+    assert!(login(&app, "friend", encoded, "000000", "10.1.0.4").await.is_none());
+    assert!(login(&app, "friend", encoded, &account.code(), "10.1.0.5").await.is_some());
+
+    let log: String = sqlx::query_scalar("SELECT string_agg(t::text, ' ') FROM van_log t")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(log.contains("password changed") && !log.contains(new.trim()) && !log.contains(&old));
+}
+
+#[sqlx::test]
+async fn guessing_the_current_password_is_limited(pool: PgPool) {
+    let app = app(&pool);
+    let friend = Session::start(&pool, &app, "friend", "driver").await;
+    let guess = "current=wrong&new=long-enough-1&repeat=long-enough-1";
+    for _ in 0..5 {
+        assert_eq!(friend.post("/van/senha", guess).await, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(friend.post("/van/senha", guess).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[sqlx::test]
