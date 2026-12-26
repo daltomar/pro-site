@@ -237,6 +237,102 @@ async fn resets_and_blocks_end_sessions_at_once(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn printed_codes_replace_the_app(pool: PgPool) {
+    let app = app(&pool);
+    let mut friend = create(&pool, "friend", "driver").await;
+    let owner = create(&pool, "owner", "admin").await;
+    let before = login(&app, "friend", &friend.password, &friend.code(), "10.2.0.1").await.unwrap();
+    forget_used_codes(&pool).await;
+
+    let list = accounts::print_codes(&pool, &VAN_KEY, "friend").await.unwrap();
+    let others = accounts::print_codes(&pool, &VAN_KEY, "owner").await.unwrap();
+    assert_eq!(status(&app, "/van", &before).await, StatusCode::SEE_OTHER);
+
+    // Neither the app, a code of someone else, nor a wrong password works.
+    for (password, code) in [
+        (&friend.password, &friend.code()),
+        (&friend.password, &others[0]),
+        (&owner.password, &list[0]),
+    ] {
+        assert!(login(&app, "friend", password, code, "10.2.0.2").await.is_none());
+    }
+
+    // As printed, with a space. A wrong password above did not use it up.
+    let spaced = format!("{}+{}", &list[0][..4], &list[0][4..]);
+    let cookie = login(&app, "friend", &friend.password, &spaced, "10.2.0.3").await.unwrap();
+    let page = text(send(&app, "GET", "/van", &[("cookie", &cookie)], "").await).await;
+    assert!(page.contains("restantes na sua lista: 49.") && !page.contains("lista nova"));
+    assert!(login(&app, "friend", &friend.password, &list[0], "10.2.0.4").await.is_none());
+    // In any order.
+    assert!(login(&app, "friend", &friend.password, &list[30], "10.2.0.5").await.is_some());
+
+    // A new list voids the old one.
+    let new = accounts::print_codes(&pool, &VAN_KEY, "friend").await.unwrap();
+    assert!(login(&app, "friend", &friend.password, &list[1], "10.2.0.6").await.is_none());
+    assert!(login(&app, "friend", &friend.password, &new[1], "10.2.0.7").await.is_some());
+
+    // An empty list does not fall back to the app; reset-code does.
+    sqlx::query("UPDATE van_printed_codes SET used_at = now()").execute(&pool).await.unwrap();
+    forget_used_codes(&pool).await;
+    assert!(login(&app, "friend", &friend.password, &friend.code(), "10.2.0.8").await.is_none());
+    friend.secret = accounts::reset_code(&pool, &VAN_KEY, "friend").await.unwrap();
+    assert!(login(&app, "friend", &friend.password, &new[2], "10.2.0.9").await.is_none());
+    let cookie = login(&app, "friend", &friend.password, &friend.code(), "10.2.0.10").await.unwrap();
+    let page = text(send(&app, "GET", "/van", &[("cookie", &cookie)], "").await).await;
+    assert!(!page.contains("sua lista"));
+
+    let dump: String = sqlx::query_scalar(
+        "SELECT (SELECT string_agg(t::text, ' ') FROM van_printed_codes t)
+             || (SELECT string_agg(event, ' ') FROM van_log)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(dump.contains("login with a printed code"));
+    assert!(others.iter().chain(&new).all(|c| !dump.contains(c) && !dump.contains(&hex::encode(c))));
+}
+
+#[sqlx::test]
+async fn printed_codes_work_once_in_parallel_and_wrong_ones_block(pool: PgPool) {
+    let app = app(&pool);
+    let friend = create(&pool, "friend", "driver").await;
+    let list = accounts::print_codes(&pool, &VAN_KEY, "friend").await.unwrap();
+    let tasks: Vec<_> = (0..4)
+        .map(|i| {
+            let (app, password, code) = (app.clone(), friend.password.clone(), list[0].clone());
+            tokio::spawn(async move {
+                login(&app, "friend", &password, &code, &format!("10.3.0.{i}")).await.is_some()
+            })
+        })
+        .collect();
+    let mut successes = 0;
+    for task in tasks {
+        successes += task.await.unwrap() as i32;
+    }
+    assert_eq!(successes, 1);
+
+    for i in 0..4 {
+        login(&app, "friend", &friend.password, "x", &format!("10.3.1.{i}")).await;
+    }
+    assert!(login(&app, "friend", &friend.password, &list[1], "10.3.2.1").await.is_none());
+    sqlx::query("UPDATE van_users SET blocked_until = now()").execute(&pool).await.unwrap();
+    let cookie = login(&app, "friend", &friend.password, &list[1], "10.3.2.2").await.unwrap();
+
+    // Once few are left, the page says so.
+    sqlx::query(
+        "UPDATE van_printed_codes SET used_at = now() WHERE code_hash IN
+             (SELECT code_hash FROM van_printed_codes WHERE used_at IS NULL LIMIT 38)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let left = accounts::list(&pool).await.unwrap()[0].codes_left;
+    assert_eq!(left, Some(10));
+    let page = text(send(&app, "GET", "/van", &[("cookie", &cookie)], "").await).await;
+    assert!(page.contains("restantes na sua lista: 10. Peça uma lista nova"));
+}
+
+#[sqlx::test]
 async fn logout_needs_the_form_token_and_ends_the_session(pool: PgPool) {
     let app = app(&pool);
     let account = create(&pool, "friend", "driver").await;

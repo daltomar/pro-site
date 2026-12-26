@@ -30,7 +30,7 @@ pub struct FormQuery {
 
 pub async fn form(user: VanUser, Query(query): Query<FormQuery>) -> Response {
     if query.alterada.is_some() {
-        let content = r#"<p role="status">Senha alterada. Use a nova senha no próximo login. O código do aplicativo continua o mesmo.</p>
+        let content = r#"<p role="status">Senha alterada. Use a nova senha no próximo login. Os códigos de login continuam os mesmos.</p>
 <p><a href="/van">Voltar</a></p>"#;
         return pages::page(&user, PATH, "Alterar senha", content).into_response();
     }
@@ -40,7 +40,7 @@ pub async fn form(user: VanUser, Query(query): Query<FormQuery>) -> Response {
 fn render(user: &VanUser, status: StatusCode, error: Option<&str>) -> Response {
     // The hidden user name tells password managers which entry to update.
     let content = format!(
-        r#"{error}<p>A nova senha precisa ter pelo menos {MIN_CHARS} caracteres. O código do aplicativo não muda. Se você estiver conectado em outros aparelhos, eles serão desconectados.</p>
+        r#"{error}<p>A nova senha precisa ter pelo menos {MIN_CHARS} caracteres. Os códigos de login não mudam. Se você estiver conectado em outros aparelhos, eles serão desconectados.</p>
 <form method="post" action="{PATH}">
   {token}
   <input type="text" value="{username}" autocomplete="username" readonly hidden>

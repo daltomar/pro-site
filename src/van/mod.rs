@@ -23,6 +23,7 @@ mod logbook;
 mod login;
 mod pages;
 mod password;
+mod printed_codes;
 mod session;
 mod vehicle;
 
