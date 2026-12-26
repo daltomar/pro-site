@@ -37,7 +37,12 @@ pub struct VanForm {
 impl VanForm {
     /// The trimmed value of a field; empty if it was not sent.
     pub fn get(&self, name: &str) -> &str {
-        self.fields.get(name).map(|v| v.trim()).unwrap_or_default()
+        self.raw(name).trim()
+    }
+
+    /// The value exactly as typed. For passwords, where spaces count.
+    pub fn raw(&self, name: &str) -> &str {
+        self.fields.get(name).map(String::as_str).unwrap_or_default()
     }
 }
 

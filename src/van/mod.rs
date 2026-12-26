@@ -22,6 +22,7 @@ mod forms;
 mod logbook;
 mod login;
 mod pages;
+mod password;
 mod session;
 mod vehicle;
 
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/van/financas/:id", get(finances::edit_form).post(finances::edit).layer(upload_limit))
         .route("/van/financas/:id/excluir", post(finances::delete))
         .route("/van/login", get(login::form).post(login::submit))
+        .route(password::PATH, get(password::form).post(password::change))
         .route("/van/logout", post(login::logout));
     // While hidden, these pages do not exist. Their data stays in the database.
     if state.config.van_fahrtenbuch {

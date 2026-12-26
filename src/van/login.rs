@@ -102,8 +102,8 @@ async fn authenticate(
     let password_hash: String = account.get("password_hash");
 
     // Wrong passwords never block the account; otherwise anyone who knows a
-    // username could lock its owner out. Guessing a password is limited per IP
-    // and hopeless anyway: they are generated, 20 characters long.
+    // username could lock its owner out. Guessing a password is limited per IP,
+    // and a guessed one is useless without the phone code.
     if !verify_password(&form.password, &password_hash) {
         log(&state.pool, Some(&username), Some(ip), "login failed: wrong password").await;
         return Ok(None);
@@ -220,7 +220,7 @@ fn block_secs(failures: i32) -> i64 {
 }
 
 /// The visitor's address as set by NGINX, which overwrites any value sent by the client.
-fn client_ip(headers: &HeaderMap) -> IpAddr {
+pub fn client_ip(headers: &HeaderMap) -> IpAddr {
     headers
         .get("x-real-ip")
         .and_then(|v| v.to_str().ok())
@@ -229,7 +229,7 @@ fn client_ip(headers: &HeaderMap) -> IpAddr {
 }
 
 /// One IPv6 connection usually has a whole /64 network, so that counts as one visitor.
-fn rate_limit_key(ip: IpAddr) -> IpAddr {
+pub fn rate_limit_key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u64::MAX as u128))),
         v4 => v4,

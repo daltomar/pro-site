@@ -257,6 +257,9 @@ sudo -u www-data ./restricted-site van-user list
 `add` prints a password and a QR code for an authenticator app, once. The server clock
 must be correct (`timedatectl`), because the codes depend on the time.
 
+Users can change their own password under "Alterar senha", but do not have to. A forgotten
+password still needs `reset-password`.
+
 Logins and account changes are recorded in the `van_log` table.
 
 ---
