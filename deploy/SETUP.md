@@ -225,7 +225,7 @@ openssl rand -hex 32
 ```
 
 The key protects the secrets behind the phone codes. Keep a copy somewhere safe and
-separate from the database backups. If it is lost, every account needs `reset-code`.
+separate from the database backups. If it is lost, every account needs `reset-code` or `print-codes`.
 
 Uploaded documents are stored in `VAN_FILES_DIR`. Create the directory outside the
 project and set it in `.env` (`VAN_FILES_DIR=/opt/van-files`):
@@ -249,6 +249,7 @@ sudo -u www-data ./restricted-site van-user add <username> admin
 sudo -u www-data ./restricted-site van-user add <username> driver
 sudo -u www-data ./restricted-site van-user reset-password <username>
 sudo -u www-data ./restricted-site van-user reset-code <username>
+sudo -u www-data ./restricted-site van-user print-codes <username>
 sudo -u www-data ./restricted-site van-user block <username>
 sudo -u www-data ./restricted-site van-user unblock <username>
 sudo -u www-data ./restricted-site van-user list
@@ -256,6 +257,10 @@ sudo -u www-data ./restricted-site van-user list
 
 `add` prints a password and a QR code for an authenticator app, once. The server clock
 must be correct (`timedatectl`), because the codes depend on the time.
+
+For someone without an authenticator app, `print-codes` prints a list of 50 single-use
+codes. The account then logs in with the list instead of the app. Run it again when the
+list runs out or is lost: the old one stops working. `reset-code` returns to the app.
 
 Users can change their own password under "Alterar senha", but do not have to. A forgotten
 password still needs `reset-password`.

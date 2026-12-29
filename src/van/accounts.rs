@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::{
     crypto::{self, EncryptionKey, SECRET_LEN},
+    printed_codes,
     session::VanUser,
 };
 use crate::auth::credentials::hash_password;
@@ -109,6 +110,7 @@ pub async fn change_password(
     Ok(true)
 }
 
+/// New phone code. Also returns an account with a printed list to the app.
 pub async fn reset_code(
     pool: &PgPool,
     key: &EncryptionKey,
@@ -126,10 +128,27 @@ pub async fn reset_code(
     .bind(crypto::encrypt(key, id, &secret))
     .execute(&mut *tx)
     .await?;
+    printed_codes::remove(&mut tx, id).await?;
     end_sessions(&mut tx, id).await?;
     tx.commit().await?;
     log(pool, Some(username), None, "phone code reset").await;
     Ok(secret)
+}
+
+/// New printed list. From now on the account logs in with it instead of the app.
+pub async fn print_codes(pool: &PgPool, key: &EncryptionKey, username: &str) -> Result<Vec<String>> {
+    let id = find(pool, username).await?;
+    let mut tx = pool.begin().await?;
+    // First, because it locks the account: a login under way finishes before.
+    sqlx::query("UPDATE van_users SET failed_codes = 0, blocked_until = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let codes = printed_codes::replace(&mut tx, key, id).await?;
+    end_sessions(&mut tx, id).await?;
+    tx.commit().await?;
+    log(pool, Some(username), None, "printed codes created").await;
+    Ok(codes)
 }
 
 pub async fn set_active(pool: &PgPool, username: &str, active: bool) -> Result<()> {
@@ -147,11 +166,28 @@ pub async fn set_active(pool: &PgPool, username: &str, active: bool) -> Result<(
     Ok(())
 }
 
-pub async fn list(pool: &PgPool) -> Result<Vec<(String, String, bool)>> {
-    let rows = sqlx::query("SELECT username, role, active FROM van_users ORDER BY username")
+pub struct ListedAccount {
+    pub username: String,
+    pub role: String,
+    pub active: bool,
+    /// Unused printed codes, or None if the account uses the app.
+    pub codes_left: Option<i64>,
+}
+
+pub async fn list(pool: &PgPool) -> Result<Vec<ListedAccount>> {
+    let rows = sqlx::query("SELECT id, username, role, active FROM van_users ORDER BY username")
         .fetch_all(pool)
         .await?;
-    Ok(rows.iter().map(|r| (r.get("username"), r.get("role"), r.get("active"))).collect())
+    let mut accounts = Vec::new();
+    for row in &rows {
+        accounts.push(ListedAccount {
+            username: row.get("username"),
+            role: row.get("role"),
+            active: row.get("active"),
+            codes_left: printed_codes::left(pool, row.get("id")).await?,
+        });
+    }
+    Ok(accounts)
 }
 
 async fn find(pool: &PgPool, username: &str) -> Result<Uuid> {

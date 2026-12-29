@@ -111,8 +111,8 @@ pub fn login(notice: Option<&str>) -> Html<String> {
         <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
       </div>
       <div class="field">
-        <label for="code">Código do aplicativo (6 dígitos)</label>
-        <input id="code" name="code" required maxlength="8" inputmode="numeric" autocomplete="one-time-code">
+        <label for="code">Código do aplicativo ou da lista</label>
+        <input id="code" name="code" required maxlength="12" inputmode="numeric" autocomplete="one-time-code">
       </div>
       <button type="submit">Entrar</button>
     </form>

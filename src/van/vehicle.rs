@@ -12,7 +12,7 @@ use super::{
     accounts::log,
     forms::{self, AdminForm, AdminUser},
     pages::{self, esc},
-    server_error,
+    printed_codes, server_error,
     session::VanUser,
 };
 use crate::AppState;
@@ -23,6 +23,9 @@ const MAX_CHARS: usize = 200;
 
 /// Dates this close are highlighted.
 const SOON_DAYS: i32 = 60;
+
+/// From here on, people with a printed list are asked to get a new one.
+const FEW_CODES: i64 = 10;
 
 struct Field {
     key: &'static str,
@@ -89,7 +92,13 @@ async fn render_overview(state: &AppState, user: &VanUser, error: Option<&str>) 
         Err(e) => return server_error("due dates", e),
     };
 
-    let mut content = format!("<h2>Vencimentos</h2>{}", pages::error(error));
+    let codes_left = match printed_codes::left(&state.pool, user.id).await {
+        Ok(left) => left,
+        Err(e) => return server_error("printed codes", e),
+    };
+
+    let mut content = codes_left.map(codes_notice).unwrap_or_default();
+    content.push_str(&format!("<h2>Vencimentos</h2>{}", pages::error(error)));
     if dates.is_empty() {
         content.push_str("<p>Nenhuma data ainda.</p>");
     } else {
@@ -136,6 +145,16 @@ async fn render_overview(state: &AppState, user: &VanUser, error: Option<&str>) 
 
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     (status, pages::page(user, PATH, "Visão geral", &content)).into_response()
+}
+
+/// Tells people with a printed list in time to ask for a new one.
+fn codes_notice(left: i64) -> String {
+    let (class, advice) = if left <= FEW_CODES {
+        ("soon", " Peça uma lista nova ao administrador.")
+    } else {
+        ("", "")
+    };
+    format!(r#"<p class="{class}">Códigos restantes na sua lista: {left}.{advice}</p>"#)
 }
 
 /// A block that starts closed, so the due dates stay the first thing in view.

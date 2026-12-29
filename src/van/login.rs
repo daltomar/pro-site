@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::{
     accounts::{is_valid_username, log},
     crypto::{self, EncryptionKey},
-    pages, server_error,
+    pages, printed_codes, server_error,
     session::{self, VanUser, IDLE_SECS, MAX_SECS},
 };
 use crate::{
@@ -103,7 +103,7 @@ async fn authenticate(
 
     // Wrong passwords never block the account; otherwise anyone who knows a
     // username could lock its owner out. Guessing a password is limited per IP,
-    // and a guessed one is useless without the phone code.
+    // and a guessed one is useless without a code.
     if !verify_password(&form.password, &password_hash) {
         log(&state.pool, Some(&username), Some(ip), "login failed: wrong password").await;
         return Ok(None);
@@ -130,11 +130,19 @@ async fn authenticate(
         return Ok(None);
     }
 
-    let Some(secret) = crypto::decrypt(key, id, row.get("totp_secret")) else {
-        tracing::error!("van: cannot decrypt a phone code secret; was VAN_ENCRYPTION_KEY changed?");
-        return Ok(None);
+    // An account uses either a printed list or the app, never both. The time step
+    // of an app code is stored, so that code and older ones are used up.
+    let last_step: i64 = row.get("totp_last_step");
+    let printed = printed_codes::in_use(&mut tx, id).await?;
+    let step = if printed {
+        printed_codes::redeem(&mut tx, key, id, &code).await?.then_some(last_step)
+    } else {
+        let Some(secret) = crypto::decrypt(key, id, row.get("totp_secret")) else {
+            tracing::error!("van: cannot decrypt a phone code secret; was VAN_ENCRYPTION_KEY changed?");
+            return Ok(None);
+        };
+        crypto::matching_step(&secret, &code, Utc::now().timestamp(), last_step)
     };
-    let step = crypto::matching_step(&secret, &code, Utc::now().timestamp(), row.get("totp_last_step"));
 
     let Some(step) = step else {
         let failures = row.get::<i32, _>("failed_codes").saturating_add(1);
@@ -178,7 +186,8 @@ async fn authenticate(
         .await?;
     tx.commit().await?;
 
-    log(&state.pool, Some(&username), Some(ip), "login").await;
+    let event = if printed { "login with a printed code" } else { "login" };
+    log(&state.pool, Some(&username), Some(ip), event).await;
     Ok(Some(raw_token))
 }
 
